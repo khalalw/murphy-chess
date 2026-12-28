@@ -1,4 +1,4 @@
-"""Paired whole-game intervals for G-lite and G-slim calibration errors."""
+"""Paired whole-game intervals for two models calibration errors."""
 
 import numpy as np
 import pandas as pd
@@ -6,7 +6,7 @@ import pandas as pd
 from .metrics import _game_weights, _intervals
 
 
-def calibration_errors(test, predictions, config) -> pd.DataFrame:
+def calibration_errors(test, predictions, config, *, models=("G-lite", "G-slim")) -> pd.DataFrame:
     """Compute ECE in 20 equal-width bins and absolute error below 5%.
 
     Bin edges belong to the higher bin, with 1.0 included in the last bin.
@@ -18,7 +18,7 @@ def calibration_errors(test, predictions, config) -> pd.DataFrame:
     y = test.mistake.to_numpy()
     if not np.isin(y, [0, 1]).all() or test[["rating", "game_id"]].isna().any().any():
         raise ValueError("Every position needs a binary label, rating and game ID")
-    models = ("G-lite", "G-slim")
+    previous, current = models
     # Dividing integer boundaries avoids drifting past decimal ties like 0.15.
     edges = np.arange(1, 20) / 20
     cohorts = {"overall": slice(None), f"under_{cut}": np.flatnonzero(test.rating < cut)}
@@ -50,7 +50,7 @@ def calibration_errors(test, predictions, config) -> pd.DataFrame:
 
     results = []
     for group, values in scores.items():
-        values["G-slim - G-lite"] = values["G-slim"] - values["G-lite"]
+        values[f"{current} - {previous}"] = values[current] - values[previous]
         table = _intervals(values, ("ece", "below_5_error"), "metric")
         table.insert(0, "cohort", group)
         results.append(table)

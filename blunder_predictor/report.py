@@ -202,7 +202,9 @@ def plot_calibration(table, out, caption):
     models = table.model.unique()
     rows = 3 if len(models) == 8 else 2  # Eight forecasts plus the 30% table fit three by three.
     columns = (len(models) + rows) // rows
-    fig, axes = plt.subplots(rows, columns, figsize=(4.4 * columns, 4 * rows), layout="constrained",
+    size = (8.5, 6.0) if len(models) == 1 else (4.4 * columns, 4 * rows)
+    ratios = [5, 1] if len(models) == 1 else None
+    fig, axes = plt.subplots(rows, columns, figsize=size, layout="constrained", height_ratios=ratios,
                              sharex=True, sharey=True, squeeze=False)
     fig.suptitle(f"Forecasts and observed mistakes   ·   {caption}", color=INK, weight="bold")
     upper = min(1, max(0.4, np.ceil(table[["predicted", "observed"]].max().max() * 5) / 5))
@@ -219,7 +221,7 @@ def plot_calibration(table, out, caption):
     for ax in axes.flat[len(models):]:
         ax.set_axis_off()
     detail = axes.flat[len(models)]
-    detail.set_title("Forecasts near 30%", loc="left", color=INK, weight="bold")
+    detail.set_title("Forecasts near 30% (27.5% to <32.5%)", loc="left", color=INK, weight="bold")
     close = table[np.isclose(table.center, 0.30)]
     entries = [("Model", "Predicted", "Observed", "Count")]
     entries.extend((r.model, f"{r.predicted:.1%}", f"{r.observed:.1%}", f"{r.n:,}")
@@ -276,6 +278,8 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
 
     lines = [f"# {caption}", ""]
     for month, frame in [("October training", train), (evaluation, test)]:
+        if frame is None:
+            continue
         lines.append(f"- {month} had {len(frame):,} positions from {frame.game_id.nunique():,} games, "
                      f"{frame.mistake.mean():.2%} mistakes and {frame.blunder.mean():.2%} blunders.")
     lines += ["", f"95% intervals use {report['resamples']:,} whole-game bootstrap draws.", "",
@@ -287,12 +291,13 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
         cells = [f"{r.estimate:{fmt}} [{r.lower:{fmt}}, {r.upper:{fmt}}]"
                  for r in metrics[metrics.model == key].itertuples()]
         lines.append(f"| {key} · {name} | " + " | ".join(cells) + " |")
-    lines += ["", "Paired differences subtract the second model from the first within each draw. "
-              "Negative differences favor the first model for Brier and log loss. "
-              "Positive differences favor it for ROC AUC and average precision.",
-              "", "![Calibration](calibration.png)", ""]
+    if len(predictions) > 1:
+        lines += ["", "Paired differences subtract the second model from the first within each draw. "
+                  "Negative differences favor the first model for Brier and log loss. "
+                  "Positive differences favor it for ROC AUC and average precision."]
+    lines += ["", "![Calibration](calibration.png)", ""]
     for row in bins[np.isclose(bins.center, 0.30)].itertuples():
-        lines.append(f"- For the {row.n:,} forecasts near 30% from model {row.model}, "
+        lines.append(f"- For the {row.n:,} forecasts near 30% (27.5% to <32.5%) from model {row.model}, "
                      f"the mean prediction was {row.predicted:.1%} and the observed rate was {row.observed:.1%}.")
     if not risks.empty:
         lines += ["", "## Mistake rates at the extremes", "",

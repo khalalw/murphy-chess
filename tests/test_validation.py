@@ -93,60 +93,23 @@ def test_no_final_evaluation_on_retired_pilot():
         runner.main(["pilot", "--final"])
 
 
-def test_only_final_opens_november_and_refits_on_all_october(tmp_path, monkeypatch, config):
-    # Each game has one position of each class, keeping all metrics defined.
-    monkeypatch.setenv("MPLCONFIGDIR", str(runner.ROOT / ".cache" / "matplotlib"))
-    from blunder_predictor import report
+def test_final_dispatch_is_frozen_and_cannot_fit(tmp_path, monkeypatch):
+    from blunder_predictor import final_eval
 
-    config["pilot"]["train"] = config["full"]["train"] = 40
-    config["full"]["test"] = 8
-    config["report"]["resamples"] = 2
     (tmp_path / "config.toml").write_text("")
     monkeypatch.setattr(runner, "ROOT", tmp_path)
-    monkeypatch.setattr(runner.tomllib, "loads", lambda text: config)
+    calls = []
 
-    events = []
+    def fake_run(root, config, data, out, *, offline):
+        calls.append((root, data.name, out.name, offline))
 
-    def fake_stream(split, mode, settings, *, exclude_ids):
-        events.append(split)
-        assert exclude_ids == ({"retired"} if split == "test" else set())
-        n = settings[mode][split]
-        rows = [
-            dict(game_id=f"{split}{i}", initial_time=300, opponent_time_left=42,
-                 move_played="e2e4", last_8_moves=["g1f3"] * 8, mistake=y, history_fen="root",
-                 opponent_rating=1500,
-                 **{name: 1 for name in models.BOOSTING_FEATURES})
-            for i in range(n) for y in (0, 1)
-        ]
-        return rows, dict(games=n, positions=len(rows), compressed_bytes_read=0)
+    def forbidden(*args, **kwargs):
+        pytest.fail("Final dispatch must not enter the validation or fit path")
 
-    def exclusions(config, *, offline):
-        events.append("pilot exclusions")
-        return {"retired"}
-
-    def check_inputs(train, test, settings, *, through):
-        for frame in [train, test]:
-            assert "move_played" not in frame and "last_8_moves" not in frame
-        assert "mistake" in train and "mistake" not in test
-        return {model: np.full(len(test), 0.5) for model in report.NAMES}
-
-    def check_report(out, train, test, predictions, metrics, settings, *, final):
-        assert set(train.game_id).isdisjoint(test.game_id)
-        assert all(train.game_id.str.startswith("train"))
-        if final:
-            assert out.name == "final" and train.game_id.nunique() == 40
-            assert all(test.game_id.str.startswith("test"))
-        else:
-            assert out.name == "validation" and len(train) + len(test) == 80
-            assert all(test.game_id.str.startswith("train"))
-
-    monkeypatch.setattr(runner, "stream_split", fake_stream)
-    monkeypatch.setattr(runner, "pilot_exclusions", exclusions)
-    monkeypatch.setattr(models, "predict", check_inputs)
-    monkeypatch.setattr(report, "write_report", check_report)
-    runner.main(["pilot"])
-    runner.main(["full"])
-    runner.main(["full", "--reuse"])
-    assert events == ["train", "train"]
+    monkeypatch.setattr(final_eval, "run", fake_run)
+    monkeypatch.setattr(models, "predict", forbidden)
+    monkeypatch.setattr(runner, "stream_split", forbidden)
     runner.main(["full", "--final"])
-    assert events == ["train", "train", "pilot exclusions", "test"]
+    assert calls == [(tmp_path, "full", "final", False)]
+    with pytest.raises(SystemExit):
+        runner.main(["full", "--final", "--through", "G"])

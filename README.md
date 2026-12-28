@@ -4,13 +4,64 @@ How likely is a rated blitz or rapid player to make a mistake on the next move? 
 
 [Full October results](#october-2026-validation) · [By rating](#risk-within-each-rating-band) · [Coverage](#what-the-eight-move-cap-leaves-out) · [Calibration](#calibration-across-the-full-range) · [Earlier experiment](#maia-and-stockfish-on-a-fixed-october-sample) · [Reproduce](#reproduce-the-october-results)
 
+## Frozen G-slim
+
+The [saved model](models/g-slim.json) uses **local Stockfish** for pre-move win chance. We trained it on **all 487,393 positions from 50,000 October games** after selecting the model on the October split. The [November report](results/november-2026.md) is the destination for the single evaluation of this file.
+
+### Why we accepted a lower October score
+
+**The local version missed the 0.003 ROC AUC loss limit.** The change was **−0.0041**. We stopped at that limit and explicitly accepted the local version **before opening the full November holdout** for three reasons.
+
+- Lichess pre-move win chance also enters the mistake label. That shared measurement may explain part of its advantage.
+- The Lichess evaluation is unavailable for Chess.com games. We can compute the local input on either platform.
+- Calibration was about the same overall and below 1,200. Both paired intervals for the change in calibration error include zero.
+
+Only the pre-move win chance input changed. We reused the unrestricted 5,000-node Stockfish score for the mover. There were no new October searches. These results use the same 96,435 validation positions and 1,000 paired draws of whole games. Errors are in percentage points (pp).
+
+| October validation | Lichess | Local | Local − Lichess [95% interval] |
+|---|---:|---:|---:|
+| ROC AUC | 0.83483 | 0.83072 | −0.00411 [−0.00490, −0.00319] |
+| Brier | 0.11305 | 0.11409 | +0.00104 [+0.00083, +0.00120] |
+| Log loss | 0.36051 | 0.36415 | +0.00364 [+0.00292, +0.00423] |
+| Average precision | 0.55620 | 0.54782 | −0.00839 [−0.01008, −0.00650] |
+| Calibration error, overall | 0.332 pp | 0.354 pp | +0.022 [−0.153, +0.196] pp |
+| Calibration error, under 1,200 | 1.348 pp | 1.142 pp | −0.205 [−0.630, +0.430] pp |
+
+### November pass marks
+
+We fixed these five checks before opening the holdout. **All five must pass.** Each decision uses the unrounded point estimate. The 95% intervals from 1,000 whole-game bootstrap draws describe uncertainty.
+
+| Check | Overall | Mover rating below 1,200 |
+|---|---:|---:|
+| ROC AUC | ≥ 0.82 | — |
+| Calibration error | ≤ 1 percentage point | ≤ 2 percentage points |
+| Absolute gap between the actual mistake rate and the mean forecast for 30–40% forecasts | ≤ 3 percentage points | ≤ 3 percentage points |
+
+Calibration error is the position-weighted mean of absolute gaps between predicted and observed rates in 20 equal-width bins. Each bin includes its lower edge. The last includes 100%. For the 30–40% check, pool all forecasts with `0.30 ≤ p < 0.40` within each group. An undefined check fails.
+
+The one-time command `python -m blunder_predictor full --final` verifies the saved JSON against the SHA-256 in [config.toml](config.toml) and scores 10,000 new November games. It excludes the 100 retired pilot game IDs and checks for overlap with October. It never fits or recalibrates a model. Saved predictions or a published report block another run. The aggregate report includes failures. Game links and row-level files stay local.
+
+### Swift export and parity
+
+The 100-tree JSON is 150,165 bytes. Its SHA-256 is `7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52`. The Python JSON reader and [Swift reader](Swift/GSlim.swift) each matched scikit-learn on every October position, with maximum absolute error below 1.7 × 10⁻¹⁶.
+
+Load with `let model = try GSlim(contentsOf: url)`, then call `try model.predict(inputs)` with seven finite doubles ordered as `rating`, `win_chance` (0–100), `mistake_chance` (0–1), `top_probability`, `top_gap`, `entropy` (nats) and `moves_at_5pct`. The output is the probability of a mistake. Maia and Stockfish still supply the inputs.
+
+With the [October caches](#reproduce-the-october-results) available, `python -m blunder_predictor.local_eval` reproduces the comparison and exits with a failure status at the missed limit. The following commands independently reproduce the accepted export and compare both readers with scikit-learn. The exporter refuses to overwrite a different saved model.
+
+```sh
+OMP_NUM_THREADS=1 python -m blunder_predictor.export --parity-csv
+swiftc -O -module-cache-path .cache/swift-modules Swift/GSlim.swift Swift/CheckPredictions.swift -o .cache/CheckPredictions
+.cache/CheckPredictions models/g-slim.json < .cache/predictions.csv
+```
+
 ## October 2026 validation
 
-**I recommend G-slim for the release candidate, pending a separate November evaluation.** Its seven inputs gave 0.83483 ROC AUC versus 0.83891 for G-lite. The paired difference was **−0.00408 [−0.00470, −0.00347]**, inside the 0.005 tolerance. Both models still require Maia and Stockfish.
+**The original model comparisons below use Lichess pre-move win chance.** We selected G-slim on this split. Its seven inputs gave 0.83483 ROC AUC versus 0.83891 for G-lite. The paired difference was **−0.00408 [−0.00470, −0.00347]**, inside the 0.005 tolerance. Both models still require Maia and Stockfish.
 
-The calibration comparison is less certain. I used a practical tolerance of 0.5 percentage points for any increase in weighted absolute calibration error. G-slim improved by 0.130 points overall and worsened by 0.356 below 1,200. Both estimates pass, but the under-1,200 interval allows worsening of up to 0.674 points. That group merits a separate check on the locked evaluation.
+The calibration comparison is less certain. I used a practical tolerance of 0.5 percentage points for any increase in weighted absolute calibration error. G-slim improved by 0.130 points overall and worsened by 0.356 below 1,200. Both estimates pass, but the under-1,200 interval allows worsening of up to 0.674 points. We therefore specified separate November calibration checks for that group.
 
-The sample contains **487,393 positions from 50,000 October games**. The sampled positions, row order, labels and game assignments matched the previous run exactly. Replaying each history reproduced all six fields of the saved FEN in every position. A through F retained their original settings, scores and intervals. November remains reserved for final evaluation.
+The sample contains **487,393 positions from 50,000 October games**. The sampled positions, row order, labels and game assignments matched the previous run exactly. Replaying each history reproduced all six fields of the saved FEN in every position. A through F retained their original settings, scores and intervals. Selection used October games only.
 
 | Split | Games | Positions | Mistake rate | Blunder rate |
 |---|---:|---:|---:|---:|
@@ -588,4 +639,4 @@ On 200 seeded October positions, the Apple GPU and the official CPU engine agree
 
 Analyzed games are not a random sample. Streaming from the beginning covers only the first days of the month. All 50,000 games here were played on October 1, 2026 (UTC). The position cap reduces the weight of long games. The intervals measure variation across validation games for fixed fitted models. Repeated feature selection on this split can make the scores optimistic.
 
-**November is locked pending approval.** The explicit `--final` path supports G, G-lite and G-slim, refitting on all October games and scoring 10,000 November games after excluding the 100 seen in the original pilot. This path was not run. The model recommendation is based on October validation only.
+The local input makes scoring Chess.com positions possible. These results measure performance on analyzed Lichess games only. The labels and the 10–90% eligibility filter still use Lichess evaluations.

@@ -6,6 +6,8 @@ import pandas as pd
 
 MODELS = ("G", "G-lite")
 MARKERS = {
+    "Lichess": dict(marker="o", color="#285cbc", edgecolors="white", linewidths=0.7),
+    "Local": dict(marker="D", facecolors="none", edgecolors="#b74915", linewidths=1.5),
     "G": dict(marker="o", color="#285cbc", edgecolors="white", linewidths=0.7),
     "G-lite": dict(marker="D", facecolors="none", edgecolors="#b74915", linewidths=1.5),
     "G-slim": dict(marker="+", color="#007567", linewidths=1.8),
@@ -16,7 +18,7 @@ def calibration_table(test, predictions, config, *, models=MODELS):
     """Keep empty bins and use positional alignment even for a filtered validation frame."""
     models = tuple(models)
     if not models or len(set(models)) != len(models) or not set(models).issubset(MARKERS):
-        raise ValueError("Choose distinct models from G, G-lite and G-slim")
+        raise ValueError("Choose distinct registered model names")
     step = config["report"]["calibration_step"]
     cut = config["report"]["low_rating_cut"]
     if not 0 < step <= 1 or not np.isclose(step * round(1 / step), 1):
@@ -100,13 +102,13 @@ def _cells(row):
     return [f"{row.mistakes:,} of {row.n:,}", f"{row.predicted:.2%}", f"{row.observed:.2%}"]
 
 
-def write_calibration(out, test, predictions, config, *, models=MODELS):
+def write_calibration(out, test, predictions, config, *, models=MODELS, sample="validation"):
     """Write aggregate data and a reliability diagram. Return the corresponding Markdown section."""
     table = calibration_table(test, predictions, config, models=models)
     out.mkdir(parents=True, exist_ok=True)
     table.to_csv(out / "range_calibration.csv", index=False)
     cut = config["report"]["low_rating_cut"]
-    headings = {"overall": f"All validation positions · {len(test):,}",
+    headings = {"overall": f"All {sample} positions · {len(test):,}",
                 f"under_{cut}": f"Mover rating below {cut:,} · {(test.rating < cut).sum():,}"}
     _plot(table, headings, out / "range_calibration.png")
     lines = ["## Calibration across the full probability range", "",

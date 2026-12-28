@@ -60,13 +60,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["pilot", "full"])
     parser.add_argument("--reuse", action="store_true", help="Use previously extracted Parquet files")
-    parser.add_argument("--through", choices=("D", "E", "F", "G", "G-lite", "G-slim"), default="D",
+    parser.add_argument("--through", choices=("D", "E", "F", "G", "G-lite", "G-slim"), default=None,
                         help="Last model to include. Models beyond D require full mode.")
     parser.add_argument("--final", action="store_true",
-                        help="Refit on all October games and evaluate on November (full only)")
+                        help="Score the frozen local G-slim JSON once on November (full only)")
     args = parser.parse_args(argv)
     if args.final and args.mode != "full":
         parser.error("--final requires full. The November pilot games are retired.")
+    if args.final and args.through not in (None, "G-slim"):
+        parser.error("The final evaluation is fixed to the saved local G-slim model")
+    args.through = args.through or "D"
     if args.through != "D" and args.mode != "full":
         parser.error("Models beyond D require full mode")
     mode = args.mode
@@ -79,6 +82,11 @@ def main(argv=None):
     os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".cache" / "matplotlib"))
     os.environ.setdefault("OMP_NUM_THREADS", "1")
 
+    if args.final:
+        from .final_eval import run
+
+        return run(ROOT, config, data, out, offline=args.reuse)
+
     import pandas as pd
     import pyarrow.parquet as pq
 
@@ -86,60 +94,40 @@ def main(argv=None):
     from .models import FEATURES, predict
     from .report import write_report
 
-    frames = {}
     stats = {"phase": phase, "through": args.through}
-    excluded = pilot_exclusions(config, offline=args.reuse) if args.final else frozenset()
     settings = {key: config[key] for key in ("seed", "source", "positions", mode)}
-    splits = ("train", "test") if args.final else ("train",)
-    for split in splits:
-        path = data / f"{split}.parquet"
-        meta = path.with_suffix(".json")
-        # A resumed evaluation must use the same games. Recheck extraction settings
-        # and pilot exclusions even when both Parquet files already exist.
-        cached = args.reuse or (args.final and path.exists() and meta.exists())
-        if cached:
-            saved = json.loads(meta.read_text())
-            if settings != saved["settings"]:
-                raise ValueError(f"Extraction settings changed for {path}. Refresh this split first.")
-            # Never load the played move for training, policy inputs or reporting.
-            columns = [c for c in pq.read_schema(path).names if c != "move_played"]
-            frames[split] = pd.read_parquet(path, columns=columns)
-            info = saved["stats"]
-        else:
-            print(f"Streaming {config['source'][split]} …", flush=True)
-            then = perf_counter()
-            rows, info = stream_split(split, mode, config,
-                                      exclude_ids=excluded if split == "test" else frozenset())
-            frames[split] = pd.DataFrame.from_records(rows)
-            del rows
-        validate_split(frames[split], split, mode, config, excluded)
-        if not cached:
-            frames[split].to_parquet(path, index=False)
-            frames[split] = frames[split].drop(columns="move_played", errors="ignore")
-            info["seconds"] = round(perf_counter() - then, 3)
-            meta.write_text(json.dumps(dict(settings=settings, stats=info), indent=2))
-        stats[split] = info
-        print(f"{split}  {info['games']:,} games, {info['positions']:,} positions, "
-              f"{info['compressed_bytes_read'] / 1024**2:.2f} MiB, "
-              f"{info['seconds']:.2f}s extraction", flush=True)
+    path = data / "train.parquet"
+    meta = path.with_suffix(".json")
+    if args.reuse:
+        saved = json.loads(meta.read_text())
+        if settings != saved["settings"]:
+            raise ValueError(f"Extraction settings changed for {path}. Refresh this split first.")
+        columns = [c for c in pq.read_schema(path).names if c != "move_played"]
+        frame = pd.read_parquet(path, columns=columns)
+        info = saved["stats"]
+    else:
+        print(f"Streaming {config['source']['train']} …", flush=True)
+        then = perf_counter()
+        rows, info = stream_split("train", mode, config)
+        frame = pd.DataFrame.from_records(rows)
+        del rows
+    validate_split(frame, "train", mode, config, frozenset())
+    if not args.reuse:
+        frame.to_parquet(path, index=False)
+        frame = frame.drop(columns="move_played", errors="ignore")
+        info["seconds"] = round(perf_counter() - then, 3)
+        meta.write_text(json.dumps(dict(settings=settings, stats=info), indent=2))
+    stats["train"] = info
+    print(f"train  {info['games']:,} games, {info['positions']:,} positions, "
+          f"{info['compressed_bytes_read'] / 1024**2:.2f} MiB, "
+          f"{info['seconds']:.2f}s extraction", flush=True)
 
     if args.through != "D":
         from .features import extend
 
-        for split in splits:
-            # Validation consumes only the independently prepared October cache.
-            # An explicit evaluation may need new caches for either split.
-            if args.final and not args.reuse and args.through in ("F", "G", "G-lite", "G-slim"):
-                from .chance import prepare
-
-                prepare(data, config, split, policy_only=args.through == "F")
-            frames[split] = extend(frames[split], data, config, args.through, split=split)
-
-    if args.final:
-        train, test = frames["train"], frames["test"]
-    else:
-        train, test = october_holdout(frames["train"], config)
-        stats["validation_fraction"] = config["validation_fraction"]
+        frame = extend(frame, data, config, args.through, split="train")
+    train, test = october_holdout(frame, config)
+    stats["validation_fraction"] = config["validation_fraction"]
     stats["fit_games"] = train.game_id.nunique()
     stats["evaluation_games"] = test.game_id.nunique()
     if set(train.game_id).intersection(test.game_id):

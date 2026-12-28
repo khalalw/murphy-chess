@@ -76,3 +76,15 @@ nodes = 5000
 workers = 6
 hash_mib = 1
 chunk_size = 500
+
+[frozen]
+path = "models/g-slim.json"
+sha256 = "7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52"
+
+[acceptance]
+auc_min = 0.82
+ece_overall_max = 0.01
+ece_under_1200_max = 0.02
+forecast_min = 0.30
+forecast_max = 0.40
+gap_max = 0.03
