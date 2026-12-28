@@ -5,6 +5,7 @@ from itertools import pairwise
 import matplotlib
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_auc_score
 
 from .models import band
 
@@ -22,6 +23,7 @@ NAMES = {
     "F": "E with Maia-3 5M",
 }
 INK, BLUE, TEAL = "#172e43", "#285cbc", "#007567"
+RISK_MODELS = ("D", "E", "F")
 
 
 def reliability(y, predictions, step):
@@ -36,19 +38,48 @@ def reliability(y, predictions, step):
     return pd.concat(tables, ignore_index=True)
 
 
-def risk_rates(y, predictions):
+def _decile_counts(y, p):
+    """Count mistakes in two equally sized tails, breaking ties by input order."""
+    n = len(y) // 10
+    if n == 0:
+        return 0, 0, 0
+    order = np.argsort(p, kind="stable")
+    return n, int(y[order[:n]].sum()), int(y[order[-n:]].sum())
+
+
+def risk_rates(y, predictions, *, models=RISK_MODELS):
     """Equal-sized, disjoint tails of each model's held-out forecasts."""
     y = np.asarray(y)
-    n = len(y) // 10
     rows = []
-    for model in ("D", "E", "F"):
-        if model not in predictions or not n:
+    for model in models:
+        if model not in predictions:
             continue
-        order = np.argsort(predictions[model], kind="stable")
-        for name, idx in [("safest", order[:n]), ("riskiest", order[-n:])]:
-            mistakes = int(y[idx].sum())
-            rows.append((model, name, n, mistakes, mistakes / n))
+        n, low, high = _decile_counts(y, predictions[model])
+        if n:
+            for name, mistakes in [("safest", low), ("riskiest", high)]:
+                rows.append((model, name, n, mistakes, mistakes / n))
     return pd.DataFrame(rows, columns=["model", "group", "n", "mistakes", "rate"])
+
+
+def rating_risk(test, predictions, cuts):
+    """Compute ROC AUC and rerank forecasts within each mover rating band."""
+    bands = band(test.rating, cuts)
+    rows = []
+    for label, idx in test.groupby(bands, observed=True).indices.items():
+        # Forecasts use positional indices, even when the holdout has gaps in its index.
+        y = test.mistake.to_numpy()[idx]
+        both_classes = np.unique(y).size == 2
+        for model in RISK_MODELS:
+            if model not in predictions:
+                continue
+            p = np.asarray(predictions[model])[idx]
+            auc = roc_auc_score(y, p) if both_classes else np.nan
+            n, low, high = _decile_counts(y, p)
+            rows.append((label, model, len(y), auc, n, low, low / n if n else np.nan,
+                         high, high / n if n else np.nan))
+    return pd.DataFrame(rows, columns=["band", "model", "n", "roc_auc", "decile_n",
+                                       "safest_mistakes", "safest_rate",
+                                       "riskiest_mistakes", "riskiest_rate"])
 
 
 def time_share_rates(test, cuts):
@@ -173,6 +204,21 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
                   "|---|---|---:|---:|---:|"]
         for r in risks.itertuples():
             lines.append(f"| {r.model} | {r.group} | {r.n:,} | {r.mistakes:,} | {r.rate:.2%} |")
+    if not final:
+        by_rating = rating_risk(test, predictions, config["model"]["rating_cuts"])
+        by_rating.to_csv(out / "rating_risk.csv", index=False)
+        lines += ["", "## Risk within each mover rating band", "",
+                  "ROC AUC uses every position in the band. Each model ranks the positions "
+                  "again within that band. The two observed mistake rates use equal-sized "
+                  "groups rounded down as above. A dash marks an undefined statistic.", "",
+                  "| Rating | Model | Positions | ROC AUC | Positions per group | Safest 10% | Riskiest 10% |",
+                  "|---|---|---:|---:|---:|---:|---:|"]
+        for r in by_rating.itertuples():
+            auc = f"{r.roc_auc:.4f}" if pd.notna(r.roc_auc) else "—"
+            low = f"{r.safest_rate:.2%}" if r.decile_n else "—"
+            high = f"{r.riskiest_rate:.2%}" if r.decile_n else "—"
+            lines.append(f"| {r.band} | {r.model} | {r.n:,} | {auc} | "
+                         f"{r.decile_n:,} | {low} | {high} |")
     lines += ["", "## Mistake rates by share of initial time left", "",
               "Divide the mover's previous clock reading by the starting time. "
               "Increments can raise this above 100%. A zero starting time gives an undefined share. "

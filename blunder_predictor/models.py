@@ -41,6 +41,16 @@ def _cells(frame, settings):
     ])
 
 
+def boosted(train: pd.DataFrame, test: pd.DataFrame, features: list[str], config: dict) -> np.ndarray:
+    """Fit one booster on an explicit feature list, with the same settings in every comparison."""
+    # A random early-stopping split could put one game's positions on both sides.
+    model = HistGradientBoostingClassifier(
+        max_iter=config["model"]["boost_iterations"], early_stopping=False, random_state=config["seed"]
+    )
+    model.fit(train[features], train["mistake"].to_numpy())
+    return model.predict_proba(test[features])[:, 1]
+
+
 def predict(train: pd.DataFrame, test: pd.DataFrame, config: dict, *, through="D") -> dict[str, np.ndarray]:
     """Fit the nested baselines, keeping booster settings identical for C+ through F."""
     settings = config["model"]
@@ -61,23 +71,15 @@ def predict(train: pd.DataFrame, test: pd.DataFrame, config: dict, *, through="D
     logistic = make_pipeline(StandardScaler(), LogisticRegression(random_state=seed))
     logistic.fit(train[LOGISTIC_FEATURES], y)
 
-    def boosted(features):
-        # A random early-stopping split could put one game's positions on both sides.
-        model = HistGradientBoostingClassifier(
-            max_iter=settings["boost_iterations"], early_stopping=False, random_state=seed
-        )
-        model.fit(train[features], y)
-        return model.predict_proba(test[features])[:, 1]
-
     predictions = {
         "A": np.full(len(test), rate),
         "B": cell_rates.to_numpy(),
         "C": logistic.predict_proba(test[LOGISTIC_FEATURES])[:, 1],
-        "C+": boosted(C_PLUS_FEATURES),
-        "D": boosted(BOOSTING_FEATURES),
+        "C+": boosted(train, test, C_PLUS_FEATURES, config),
+        "D": boosted(train, test, BOOSTING_FEATURES, config),
     }
     if through in ("E", "F"):
-        predictions["E"] = boosted(E_FEATURES)
+        predictions["E"] = boosted(train, test, E_FEATURES, config)
     if through == "F":
-        predictions["F"] = boosted(F_FEATURES)
+        predictions["F"] = boosted(train, test, F_FEATURES, config)
     return predictions

@@ -63,3 +63,15 @@ benchmark_positions = 1000
 max_probability_error = 0.0001
 max_total_variation = 0.0002
 min_top_agreement = 0.999
+
+[experiment]
+training = 30000
+validation = 10000
+benchmark = 200
+coverage = 0.95
+max_moves = 8
+engine = "stockfish"
+nodes = 5000
+workers = 6
+hash_mib = 1
+chunk_size = 500

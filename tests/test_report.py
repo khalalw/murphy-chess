@@ -7,7 +7,7 @@ import pandas as pd
 from blunder_predictor.metrics import evaluate
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(__file__).parents[1] / ".cache" / "matplotlib"))
-from blunder_predictor.report import NAMES, risk_rates, time_share_rates, write_report
+from blunder_predictor.report import NAMES, rating_risk, risk_rates, time_share_rates, write_report
 
 
 def test_deciles_are_per_model_with_stable_ties_and_no_labels_in_ranking():
@@ -21,6 +21,37 @@ def test_deciles_are_per_model_with_stable_ties_and_no_labels_in_ranking():
         ("E", "safest", 2, 2, 1.0), ("E", "riskiest", 2, 1, 0.5),
         ("F", "safest", 2, 1, 0.5), ("F", "riskiest", 2, 2, 1.0),
     ]
+    custom = {"chance": p, "combined": 1 - p}
+    assert risk_rates(y, custom, models=custom).model.tolist() == [
+        "chance", "chance", "combined", "combined"
+    ]
+
+
+def test_rating_bands_rank_separately_by_model_and_split_at_the_cut():
+    # Interleave bands with disjoint score ranges and opposite within-band rankings.
+    test = pd.DataFrame({"rating": [999, 1000] * 21, "mistake": [0] * 20 + [1] * 22},
+                        index=np.arange(42) * 7)
+    p = np.column_stack([np.linspace(0, 0.4, 21), np.linspace(1, 0.6, 21)]).ravel()
+    forecasts = {"C+": p, "D": p, "E": 1 - p, "F": np.full(len(test), 0.5)}
+    by_band = rating_risk(test, forecasts, [1000])
+    assert list(by_band.itertuples(index=False, name=None)) == [
+        ("<1000", "D", 21, 1, 2, 0, 0, 2, 1),
+        ("<1000", "E", 21, 0, 2, 2, 1, 0, 0),
+        ("<1000", "F", 21, 0.5, 2, 0, 0, 2, 1),
+        ("≥1000", "D", 21, 0, 2, 2, 1, 0, 0),
+        ("≥1000", "E", 21, 1, 2, 0, 0, 2, 1),
+        ("≥1000", "F", 21, 0.5, 2, 0, 0, 2, 1),
+    ]
+
+
+def test_one_class_and_small_bands_report_only_defined_statistics():
+    test = pd.DataFrame({"rating": [900] * 10 + [1400] * 2, "mistake": [1] * 10 + [0, 1]})
+    bands = rating_risk(test, {"D": np.linspace(0, 1, len(test))}, [1000, 1200])
+    assert bands.band.tolist() == ["<1000", "≥1200"]
+    assert np.isnan(bands.iloc[0].roc_auc)
+    assert bands.iloc[0].safest_rate == bands.iloc[0].riskiest_rate == 1
+    assert np.isnan(bands.iloc[1].safest_rate) and np.isnan(bands.iloc[1].riskiest_rate)
+    assert bands.iloc[1].roc_auc == 1 and bands.iloc[1].decile_n == 0
 
 
 def test_time_share_uses_base_seconds_and_includes_extra_and_undefined_time():
@@ -60,5 +91,9 @@ def test_report_includes_new_models_and_uses_only_held_out_outcomes(tmp_path, co
     risks = pd.read_csv(tmp_path / "risk.csv")
     assert list(risks.model) == ["D", "D", "E", "E", "F", "F"]
     assert (risks.rate == 0.5).all()
+    by_rating = pd.read_csv(tmp_path / "rating_risk.csv")
+    assert by_rating.model.tolist() == ["D", "E", "F"]
+    assert (by_rating.decile_n == 4).all()
+    assert "| [1600, 1800) | F | 40 | 0.5250 | 4 | 50.00% | 50.00% |" in summary
     share = pd.read_csv(tmp_path / "time_share.csv")
     assert share.n.sum() == 40 and share.mistakes.sum() == 20
