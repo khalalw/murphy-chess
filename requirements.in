@@ -1,0 +1,7 @@
+python-chess
+zstandard
+pandas
+pyarrow
+scikit-learn
+matplotlib
+pytest

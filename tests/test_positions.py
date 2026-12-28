@@ -1,0 +1,114 @@
+import math
+import random
+
+import chess
+import chess.engine
+import pytest
+
+from blunder_predictor.positions import labels, material, sample_positions, win_chance
+
+
+def rows(config, moves, **rules):
+    return sample_positions(moves, "abcdefgh", {chess.WHITE: 1450, chess.BLACK: 1812}, 3,
+                            {**config["positions"], "skip_plies": 0, **rules}, random.Random(1))
+
+
+def test_white_scores_and_both_movers(config):
+    positions = rows(config, """
+1. e4 { [%eval 0.00] [%clk 0:03:00] } e5 { [%eval 1.00] [%clk 0:02:59] }
+2. Nf3 { [%eval -1.00] [%clk 0:02:55] } Nc6 { [%eval 0.50] [%clk 0:02:48] } *
+""")
+    white, black = positions
+    one = 100 / (1 + math.exp(-0.368208))
+    half = 100 / (1 + math.exp(-0.184104))
+    assert white["win_chance"] == pytest.approx(one)
+    assert white["loss"] == pytest.approx(2 * one - 100)
+    assert black["win_chance"] == pytest.approx(one)
+    assert black["loss"] == pytest.approx(one + half - 100)
+    assert white["mistake"] == black["mistake"] == 1
+    assert white["blunder"] == black["blunder"] == 0
+
+
+@pytest.mark.parametrize("score,white", [("#-4", 0), ("#3", 100)])
+def test_mate_is_absolute_and_already_decided_positions_are_skipped(config, score, white):
+    moves = ("1. e4 { [%clk 0:02:01] } e5 { [%eval 0.00] [%clk 0:03:00] } "
+             "2. Nf3 { [%eval FIRST] [%clk 0:02:00] } Nc6 { [%eval SECOND] } *")
+    [row] = rows(config, moves.replace("FIRST", score).replace("SECOND", "0.00"))
+    assert row["loss"] == 50 - white
+    assert row["blunder"] == (white == 0)
+    _, black = rows(config, moves.replace("FIRST", "0.00").replace("SECOND", score))
+    assert black["loss"] == white - 50
+
+
+def test_clamp(config):
+    rules = config["positions"]
+    for color in [chess.WHITE, chess.BLACK]:
+        score = chess.engine.PovScore(chess.engine.Cp(10000), chess.WHITE)
+        expected = 100 / (1 + math.exp(-3.68208))
+        assert win_chance(score, color, rules) == pytest.approx(expected if color else 100 - expected)
+
+
+@pytest.mark.parametrize("loss,expected", [
+    (-42, (0, 0)), (9.999, (0, 0)), (10, (1, 0)), (19.999, (1, 0)), (20, (1, 1)),
+])
+def test_inclusive_thresholds(config, loss, expected):
+    row = labels(loss, config["positions"])
+    assert (row["mistake"], row["blunder"]) == expected
+
+
+def test_previous_clock_same_player_and_no_lookahead(config):
+    start = "1. e4 { White offers draw } { [%clk 0:01:57] } e5 { [%clk 0:02:44] [%eval 0.00] } "
+    white, black = rows(config, start + "2. Nf3 { [%eval 0.00] [%clk 0:01:20] } Nc6 { [%eval -0.1] } *")
+    assert (white["time_left"], white["rating"], white["ply"]) == (117, 1450, 3)
+    assert (black["time_left"], black["rating"], black["ply"]) == (164, 1812, 4)
+    assert white["move_number"] == black["move_number"] == 2
+    board = chess.Board()
+    board.push_san("e4")
+    board.push_san("e5")
+    assert white["fen"] == board.fen()
+    assert white["legal_moves"] == board.legal_moves.count()
+    [different] = rows(config, start + "2. Bc4 { [%eval -3.00] [%clk 0:00:01] } 0-1")
+    assert different["blunder"] == 1 and white["mistake"] == 0
+    for key in white.keys() - {"loss", "mistake", "blunder"}:
+        assert white[key] == different[key]
+
+
+def test_missing_clock_and_missing_previous_eval_are_not_filled(config):
+    moves = """
+1. e4 { [%eval 0.00] [%clk 0:02:03] } e5 { [%eval 0.00] [%clk 0:02:20] }
+2. Nf3 { [%eval 0.00] } Nc6 { [%clk 0:02:16] [%eval 0.0] }
+3. Bb5 { [%clk 0:00:42] } a6 { [%eval 0.00] [%clk 0:02:09] }
+4. Ba4 { [%eval 0.00] } *
+"""
+    # Black on ply 6 has no previous eval, White on ply 5 has no previous clock.
+    assert [r["ply"] for r in rows(config, moves)] == [3, 4, 7]
+    full = moves.replace("Bb5 {", "Bb5 { [%eval 0.00]")
+    assert [r["ply"] for r in rows(config, full)] == [3, 4, 6, 7]
+
+
+def test_skip_plies_and_sample_without_replacement(config):
+    moves = " ".join(f"{move} {{ [%eval 0.17] [%clk 0:03:00] }}" for move in
+                     ("Nf3 Nf6 Ng1 Ng8 " * 8).split())
+    result = rows(config, moves, skip_plies=10)
+    assert len(result) == len({p["ply"] for p in result}) == 10
+    assert min(p["ply"] for p in result) > 10
+    assert result == rows(config, moves, skip_plies=10)
+    assert min(p["ply"] for p in rows(config, moves, skip_plies=10, per_game=99)) == 11
+
+
+def test_material_is_relative_to_side_to_move(config):
+    board = chess.Board()
+    board.remove_piece_at(chess.A1)
+    assert material(board, config["positions"]["piece_values"]) == -5
+    board.turn = chess.BLACK
+    assert material(board, config["positions"]["piece_values"]) == 5
+
+
+def test_forced_move_and_extreme_prior_skipped(config):
+    moves = ("1. e4 { [%clk 0:05:00] } f6 { [%eval -7.0] [%clk 0:04:41] } "
+             "2. Qh5+ { [%eval 1.0] [%clk 0:04:20] } g6 { [%eval -8.0] } *")
+    # White has <10% before Qh5+, then Black has only g6.
+    assert rows(config, moves) == []
+    assert rows(config, moves.replace("-7.0", "7.0")) == []
+    [row] = rows(config, moves.replace("-7.0", "0.0"))
+    assert row["ply"] == 3
