@@ -85,18 +85,28 @@ def test_boosters_share_fixed_settings_and_differ_only_in_features(monkeypatch):
         return fitted[-1]
 
     monkeypatch.setattr(models, "HistGradientBoostingClassifier", track)
-    train = positions([1200, 1800] * 40, 45)
+    train = pd.DataFrame(1, index=range(80), columns=models.G_FEATURES)
+    train["rating"] = [1200, 1800] * 40
     train["mistake"] = [1, 0] * 40
-    result = predict(train, train.iloc[:2], CONFIG)
-    assert list(result) == ["A", "B", "C", "C+", "D"]
-    c_plus, d = fitted
-    assert c_plus.get_params() == d.get_params()
+    result = predict(train, train.iloc[:2], CONFIG, through="G-slim")
+    assert list(result) == ["A", "B", "C", "C+", "D", "E", "F", "G", "G-lite", "G-slim"]
+    c_plus, d, e, f, g, lite, slim = fitted
+    assert all(model.get_params() == c_plus.get_params() for model in fitted)
     assert c_plus.random_state == CONFIG["seed"]
     assert c_plus.early_stopping is False
-    assert c_plus.n_iter_ == d.n_iter_ == CONFIG["model"]["boost_iterations"]
+    assert all(model.n_iter_ == CONFIG["model"]["boost_iterations"] for model in fitted)
     shared = ["rating", "time_left", "increment", "move_number", "win_chance"]
     assert list(c_plus.feature_names_in_) == shared
     assert list(d.feature_names_in_) == shared + ["legal_moves", "material", "in_check"]
+    assert list(e.feature_names_in_) == models.E_FEATURES
+    assert list(f.feature_names_in_) == models.F_FEATURES
+    expected = models.F_FEATURES + ["mistake_chance"]
+    excluded = {"time_left", "initial_time", "increment", "opponent_time_left"}
+    assert list(g.feature_names_in_) == expected
+    assert list(lite.feature_names_in_) == [name for name in expected if name not in excluded]
+    assert list(slim.feature_names_in_) == ["rating", "win_chance", "mistake_chance",
+                                            "top_probability", "top_gap", "entropy", "moves_at_5pct"]
+    assert models.FEATURES["G-lite"] == models.FEATURES["G"] == expected
 
 
 def test_reproducible_predictions_ignore_labels_and_other_columns():
@@ -163,3 +173,39 @@ def test_extended_models_add_only_requested_features_and_keep_baselines_fixed():
     assert third["E"][1] > 0.5 > third["E"][0]
     for name in baseline:
         np.testing.assert_array_equal(baseline[name], third[name])
+
+
+def test_mistake_chance_only_affects_g_and_g_lite_and_outcomes_are_excluded():
+    train = pd.DataFrame(1, index=range(80), columns=models.F_FEATURES)
+    train["mistake"] = [0, 1] * 40
+    test = train.iloc[:2].drop(columns="mistake")
+    prior = predict(train, test, CONFIG, through="F")
+    train["mistake_chance"] = [0.1, 0.9] * 40
+    test["mistake_chance"] = [0.1, 0.9]
+    g = predict(train, test, CONFIG, through="G")
+    assert list(g) == [*prior, "G"]
+    assert g["G"][0] < 0.5 < g["G"][1]
+    for name in prior:
+        np.testing.assert_array_equal(prior[name], g[name])
+
+    # These fields perfectly encode the outcome in training and contradict it in validation.
+    noisy = predict(
+        train.assign(move_played=train.mistake, loss=train.mistake * 20, result=train.mistake),
+        test.assign(move_played=[1, 0], loss=[20, 0], result=[1, 0], mistake=[1, 0]),
+        CONFIG, through="G-slim",
+    )
+    for name in g:
+        np.testing.assert_array_equal(noisy[name], g[name])
+    np.testing.assert_array_equal(noisy["G-lite"], g["G"])
+    np.testing.assert_array_equal(noisy["G-slim"], g["G"])
+
+
+@pytest.mark.parametrize("clock", ["time_left", "initial_time", "increment", "opponent_time_left"])
+def test_g_lite_ignores_each_clock_even_when_it_predicts_the_label(clock):
+    train = pd.DataFrame(1, index=range(80), columns=models.G_FEATURES)
+    train["mistake"] = [0, 1] * 40
+    train[clock] = [10, 60] * 40
+    test = train.iloc[:2][models.FEATURES["G-lite"]]
+    predictions = predict(train, test, CONFIG, through="G-lite")
+    assert predictions["G"][0] < 0.5 < predictions["G"][1]
+    np.testing.assert_allclose(predictions["G-lite"], [0.5, 0.5])

@@ -2,10 +2,9 @@
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-from .metrics import evaluate
+from .metrics import decile_intervals as _decile_intervals, evaluate
 from .models import F_FEATURES, boosted
 
 
@@ -29,41 +28,9 @@ def predict(train, validation, config):
 
 
 def decile_intervals(y, predictions, game_ids, *, resamples, seed):
-    """Recompute each model's tails on the same whole-game draws as metrics.evaluate."""
-    y = np.asarray(y)
-    games, row_game = np.unique(game_ids, return_inverse=True)
-    rng = np.random.default_rng(seed)
-    order = {name: np.argsort(p, kind="stable") for name, p in predictions.items()}
-    rates = {name: np.full((resamples + 1, 2), np.nan) for name in predictions}
-    weights = np.ones(len(y), dtype=int)
-    for i in range(resamples + 1):
-        if i:
-            draw = rng.integers(len(games), size=len(games))
-            weights = np.bincount(draw, minlength=len(games))[row_game]
-        size = weights.sum()
-        n = size // 10
-        if not n:
-            continue
-        # Copies of each row stay consecutive in its original stable ranking.
-        # Count only the copies inside each tail, even if the cutoff splits a row.
-        for name, idx in order.items():
-            w = weights[idx]
-            end = np.cumsum(w)
-            low = np.clip(n - (end - w), 0, w)
-            high = np.clip(end - (size - n), 0, w)
-            labels = y[idx]
-            rates[name][i] = (labels @ low / n, labels @ high / n)
-
-    for a, b in PAIRS:
-        rates[f"{a} - {b}"] = rates[a] - rates[b]
-    rows = []
-    for name, values in rates.items():
-        for k, group in enumerate(("safest", "riskiest")):
-            draws = values[1:, k]
-            valid = draws[np.isfinite(draws)]
-            lo, hi = np.quantile(valid, [0.025, 0.975]) if valid.size else (np.nan, np.nan)
-            rows.append((name, group, values[0, k], lo, hi))
-    return pd.DataFrame(rows, columns=["model", "group", "estimate", "lower", "upper"])
+    """Apply the three sample comparisons to the shared decile bootstrap."""
+    return _decile_intervals(y, predictions, game_ids, resamples=resamples, seed=seed,
+                             differences=PAIRS)
 
 
 def run(train: pd.DataFrame, validation: pd.DataFrame, config: dict, out: Path):

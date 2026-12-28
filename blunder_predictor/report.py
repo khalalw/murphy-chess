@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import roc_auc_score
 
+from .metrics import METRICS, decile_intervals, evaluate
 from .models import band
 
 matplotlib.use("Agg")
@@ -21,9 +22,13 @@ NAMES = {
     "D": "Boosting with board features",
     "E": "D with clocks, ratings and SEE",
     "F": "E with Maia-3 5M",
+    "G": "F with mistake chance",
+    "G-lite": "G without clock inputs",
+    "G-slim": "Seven inputs",
 }
 INK, BLUE, TEAL = "#172e43", "#285cbc", "#007567"
-RISK_MODELS = ("D", "E", "F")
+RISK_MODELS = ("D", "E", "F", "G", "G-lite", "G-slim")
+G_PAIRS = (("G", "F"), ("G-lite", "G"), ("G-slim", "G-lite"))
 
 
 def reliability(y, predictions, step):
@@ -82,6 +87,98 @@ def rating_risk(test, predictions, cuts):
                                        "riskiest_mistakes", "riskiest_rate"])
 
 
+def rating_tables(test, predictions, config, pairs):
+    """Condition on the mover's rating, keeping the full set of games in every draw."""
+    bands = band(test.rating, config["model"]["rating_cuts"])
+    options = dict(resamples=config["report"]["resamples"], seed=config["seed"],
+                   differences=pairs, all_game_ids=test.game_id.to_numpy())
+    scores, calibration = [], []
+    for label, idx in test.groupby(bands, observed=True).indices.items():
+        y = test.mistake.to_numpy()[idx]
+        ids = test.game_id.to_numpy()[idx]
+        forecasts = {name: np.asarray(p)[idx] for name, p in predictions.items()}
+        models = {name: forecasts[name] for name in RISK_MODELS if name in forecasts}
+        metrics = evaluate(y, models, ids, **options)
+        tails = decile_intervals(y, models, ids, **options).rename(columns={"group": "metric"})
+        tails["metric"] += "_rate"
+        scores.append(pd.concat([metrics, tails]).assign(band=label))
+        bins = reliability(y, forecasts, config["report"]["calibration_step"])
+        calibration.append(bins.assign(band=label))
+    score_columns = ["band", "model", "metric", "estimate", "lower", "upper"]
+    bin_columns = ["band", "center", "predicted", "observed", "n", "model"]
+    return (pd.concat(scores, ignore_index=True)[score_columns],
+            pd.concat(calibration, ignore_index=True)[bin_columns])
+
+
+def _interval(r, *, rate=False, change=True):
+    """Display scores in their original units and rates as percentages or point changes."""
+    if pd.isna(r.estimate):
+        return "—"
+    fmt = ("+" if change else "") + (".2f" if rate else ".5f")
+    factor = 100 if rate else 1
+    estimate = format(factor * r.estimate, fmt)
+    if pd.isna(r.lower):
+        return estimate
+    return f"{estimate} [{factor * r.lower:{fmt}}, {factor * r.upper:{fmt}}]"
+
+
+def _paired_report(out, test, predictions, config):
+    """Show global decile intervals and compare model changes within each band."""
+    pairs = [(a, b) for a, b in G_PAIRS if a in predictions and b in predictions]
+    if not pairs:
+        return []
+    models = {name: predictions[name] for name in RISK_MODELS if name in predictions}
+    tails = decile_intervals(test.mistake, models, test.game_id, resamples=config["report"]["resamples"],
+                             seed=config["seed"], differences=pairs)
+    tails.to_csv(out / "decile_intervals.csv", index=False)
+    scores, calibration = rating_tables(test, predictions, config, pairs)
+    scores.to_csv(out / "rating_metrics.csv", index=False)
+    calibration.to_csv(out / "rating_calibration.csv", index=False)
+
+    lines = ["", "## Decile rates and paired differences", "",
+             "Rates are percentages. Differences are in percentage points. "
+             "Brackets show 95% intervals. Each draw ranks positions again within each model.",
+             "", "| Model or difference | Safest 10% | Riskiest 10% |", "|---|---:|---:|"]
+    for name, group in tails.groupby("model", sort=False):
+        cells = [_interval(r, rate=True, change=name not in models) for r in group.itertuples()]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    lines += ["", "## Paired differences within each mover rating band", "",
+              "All bands use the same whole-game draws as the overall comparison. "
+              "The rankings and 10% cutoffs are specific to each band and draw. "
+              "Decile differences are in percentage points. "
+              "See [scores](rating_metrics.csv) and [calibration](rating_calibration.csv) for each model."]
+    for a, b in pairs:
+        name = f"{a} - {b}"
+        differences = scores[scores.model == name]
+        lines += ["", f"### {name}"]
+        for metrics, header in [(METRICS, "Brier | Log loss | ROC AUC | Average precision"),
+                                (("safest_rate", "riskiest_rate"), "Safest 10% | Riskiest 10%")]:
+            lines.extend(["", f"| Rating | {header} |", "|---|" + "---:|" * len(metrics)])
+            for label, group in differences.groupby("band", sort=False):
+                values = group.set_index("metric")
+                cells = [_interval(values.loc[m], rate=m.endswith("_rate")) for m in metrics]
+                lines.append(f"| {label} | " + " | ".join(cells) + " |")
+    if "G-lite" in predictions:
+        from .range_calibration import write_calibration
+
+        names = tuple(k for k in ("G", "G-lite", "G-slim") if k in predictions)
+        lines.extend(["", write_calibration(out, test, predictions, config, models=names)])
+    if "G-slim" in predictions:
+        from .calibration_error import calibration_errors
+
+        errors = calibration_errors(test, predictions, config)
+        errors.to_csv(out / "calibration_error.csv", index=False)
+        lines += ["", "## G-slim calibration compared with G-lite", "",
+                  "Expected calibration error (ECE) weights each bin’s absolute error by its count. "
+                  "The last column measures the absolute gap below 5% for each model’s own forecasts. "
+                  "Values are percentage points with 95% intervals from the same whole-game draws.",
+                  "", "| Cohort | Model or difference | ECE | Below 5% error |", "|---|---|---:|---:|"]
+        for (cohort, name), group in errors.groupby(["cohort", "model"], sort=False):
+            cells = [_interval(r, rate=True, change=name not in predictions) for r in group.itertuples()]
+            lines.append(f"| {cohort} | {name} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def time_share_rates(test, cuts):
     """Increments may push the clock above 100%. Zero base time has no ratio."""
     base = test.initial_time.where(test.initial_time > 0)
@@ -103,8 +200,9 @@ def style(ax):
 
 def plot_calibration(table, out, caption):
     models = table.model.unique()
-    columns = (len(models) + 2) // 2
-    fig, axes = plt.subplots(2, columns, figsize=(4.4 * columns, 8), layout="constrained",
+    rows = 3 if len(models) == 8 else 2  # Eight forecasts plus the 30% table fit three by three.
+    columns = (len(models) + rows) // rows
+    fig, axes = plt.subplots(rows, columns, figsize=(4.4 * columns, 4 * rows), layout="constrained",
                              sharex=True, sharey=True, squeeze=False)
     fig.suptitle(f"Forecasts and observed mistakes   ·   {caption}", color=INK, weight="bold")
     upper = min(1, max(0.4, np.ceil(table[["predicted", "observed"]].max().max() * 5) / 5))
@@ -204,7 +302,7 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
                   "|---|---|---:|---:|---:|"]
         for r in risks.itertuples():
             lines.append(f"| {r.model} | {r.group} | {r.n:,} | {r.mistakes:,} | {r.rate:.2%} |")
-    if not final:
+    if any(model in predictions for model in RISK_MODELS):
         by_rating = rating_risk(test, predictions, config["model"]["rating_cuts"])
         by_rating.to_csv(out / "rating_risk.csv", index=False)
         lines += ["", "## Risk within each mover rating band", "",
@@ -219,6 +317,7 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
             high = f"{r.riskiest_rate:.2%}" if r.decile_n else "—"
             lines.append(f"| {r.band} | {r.model} | {r.n:,} | {auc} | "
                          f"{r.decile_n:,} | {low} | {high} |")
+        lines.extend(_paired_report(out, test, predictions, config))
     lines += ["", "## Mistake rates by share of initial time left", "",
               "Divide the mover's previous clock reading by the starting time. "
               "Increments can raise this above 100%. A zero starting time gives an undefined share. "

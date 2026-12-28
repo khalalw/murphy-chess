@@ -60,15 +60,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["pilot", "full"])
     parser.add_argument("--reuse", action="store_true", help="Use previously extracted Parquet files")
-    parser.add_argument("--through", choices=("D", "E", "F"), default="D",
-                        help="Last model to include. E and F are for full October validation.")
+    parser.add_argument("--through", choices=("D", "E", "F", "G", "G-lite", "G-slim"), default="D",
+                        help="Last model to include. Models beyond D require full mode.")
     parser.add_argument("--final", action="store_true",
                         help="Refit on all October games and evaluate on November (full only)")
     args = parser.parse_args(argv)
     if args.final and args.mode != "full":
         parser.error("--final requires full. The November pilot games are retired.")
-    if args.through != "D" and (args.final or args.mode != "full"):
-        parser.error("E and F require full October validation")
+    if args.through != "D" and args.mode != "full":
+        parser.error("Models beyond D require full mode")
     mode = args.mode
     phase = "final" if args.final else "validation"
     start = perf_counter()
@@ -94,12 +94,13 @@ def main(argv=None):
     for split in splits:
         path = data / f"{split}.parquet"
         meta = path.with_suffix(".json")
-        # Reuse the exact October sample for the final refit when available.
-        cached = args.reuse or (args.final and split == "train" and path.exists())
+        # A resumed evaluation must use the same games. Recheck extraction settings
+        # and pilot exclusions even when both Parquet files already exist.
+        cached = args.reuse or (args.final and path.exists() and meta.exists())
         if cached:
             saved = json.loads(meta.read_text())
             if settings != saved["settings"]:
-                raise ValueError(f"Extraction settings changed. Rerun {mode} without flags.")
+                raise ValueError(f"Extraction settings changed for {path}. Refresh this split first.")
             # Never load the played move for training, policy inputs or reporting.
             columns = [c for c in pq.read_schema(path).names if c != "move_played"]
             frames[split] = pd.read_parquet(path, columns=columns)
@@ -122,12 +123,21 @@ def main(argv=None):
               f"{info['compressed_bytes_read'] / 1024**2:.2f} MiB, "
               f"{info['seconds']:.2f}s extraction", flush=True)
 
+    if args.through != "D":
+        from .features import extend
+
+        for split in splits:
+            # Validation consumes only the independently prepared October cache.
+            # An explicit evaluation may need new caches for either split.
+            if args.final and not args.reuse and args.through in ("F", "G", "G-lite", "G-slim"):
+                from .chance import prepare
+
+                prepare(data, config, split, policy_only=args.through == "F")
+            frames[split] = extend(frames[split], data, config, args.through, split=split)
+
     if args.final:
         train, test = frames["train"], frames["test"]
     else:
-        if args.through in ("E", "F"):
-            from .features import extend
-            frames["train"] = extend(frames["train"], data, config, args.through)
         train, test = october_holdout(frames["train"], config)
         stats["validation_fraction"] = config["validation_fraction"]
     stats["fit_games"] = train.game_id.nunique()
@@ -139,7 +149,9 @@ def main(argv=None):
     forecasts = predict(train[[*inputs, "mistake"]], test[inputs], config, through=args.through)
     stats["model_seconds"] = round(perf_counter() - then, 3)
     then = perf_counter()
-    pairs = [(new, old) for new, old in [("D", "C+"), ("E", "D"), ("F", "E")] if new in forecasts]
+    steps = [("D", "C+"), ("E", "D"), ("F", "E"), ("G", "F"), ("G-lite", "G"),
+             ("G-slim", "G-lite")]
+    pairs = [(new, old) for new, old in steps if new in forecasts]
     metrics = evaluate(test.mistake, forecasts, test.game_id,
                        resamples=config["report"]["resamples"], seed=config["seed"],
                        differences=pairs)

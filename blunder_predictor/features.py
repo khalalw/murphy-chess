@@ -1,19 +1,18 @@
-"""Attach pre-move features before the fixed October split."""
+"""Attach pre-move features using caches for the exact rows being scored."""
 
-import json
 from pathlib import Path
 
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import exchange, policy
+from . import chance, exchange, policy
 
 
-def gains(frame, data, config):
+def gains(frame, data, config, *, split="train"):
     """Reuse SEE only when FENs in row order, material scale and implementation match."""
     values = config["positions"]["piece_values"]
-    cache = data / "exchange.parquet"
+    cache = data / ("exchange.parquet" if split == "train" else "exchange-test.parquet")
     if cache.exists():
         cached = pd.read_parquet(cache)
         if (cached.attrs.get("piece_values") == values and
@@ -26,24 +25,20 @@ def gains(frame, data, config):
     return result
 
 
-def extend(october: pd.DataFrame, data: Path, config: dict, through: str):
-    """The only extra inputs for F are the cached legal policy summaries."""
-    october = october.reset_index(drop=True)
-    columns = gains(october[["fen"]], data, config)
-    if through == "F":
-        settings = config["policy"]
+def extend(frame: pd.DataFrame, data: Path, config: dict, through: str, *, split="train"):
+    """Use only ordered pre-move columns to look up policy and mistake chance."""
+    if split not in ("train", "test"):
+        raise ValueError("Unknown data split")
+    frame = frame.reset_index(drop=True)
+    columns = gains(frame[["fen"]], data, config, split=split)
+    if through in ("F", "G", "G-lite", "G-slim"):
         # Fingerprint the *actual* rows being scored. Preserve the Parquet types
         # so pandas conversions cannot change string/list widths in the digest.
-        schema = pq.read_schema(data / "train.parquet")
+        schema = pq.read_schema(data / f"{split}.parquet")
         inputs = pa.schema([schema.field(name) for name in policy.INPUTS])
-        table = pa.Table.from_pandas(october[policy.INPUTS], schema=inputs, preserve_index=False)
-        folder = data / "policy" / policy.cache_key(table, settings)
-        if not (folder / "benchmark.json").exists():
-            raise ValueError("Missing comparison. Run python -m blunder_predictor.policy benchmark")
-        benchmark = json.loads((folder / "benchmark.json").read_text())
-        check = benchmark["checks"][benchmark["device"]]
-        if not check["passed"] or check["positions"] != settings["reference_positions"]:
-            raise ValueError("The cached policy did not pass the reference comparison")
-        values = policy.cached_features(folder, len(october), settings["chunk_size"])
+        table = pa.Table.from_pandas(frame[policy.INPUTS], schema=inputs, preserve_index=False)
+        _, _, values = chance.verified_policy(table, data, config, build=False)
         columns[policy.OUTPUTS] = values
-    return pd.concat([october, columns], axis=1)
+        if through in ("G", "G-lite", "G-slim"):
+            columns["mistake_chance"] = chance.load(table, data, config)
+    return pd.concat([frame, columns], axis=1)
