@@ -39,6 +39,7 @@ def sample_positions(
     movetext: str,
     game_id: str,
     ratings: dict[chess.Color, int],
+    initial_time: int,
     increment: int,
     rules: dict,
     rng: random.Random,
@@ -65,7 +66,8 @@ def sample_positions(
                 if legal > 1:
                     loss = before - win_chance(current, mover, rules)
                     # Save the pre-move board. Only encode FEN for sampled rows.
-                    candidates.append((board.copy(stack=False), time_left, before, legal, loss))
+                    candidates.append((board.copy(stack=False), time_left, clocks[not mover],
+                                       before, legal, loss))
 
         clocks[mover] = node.clock()
         previous = current
@@ -80,6 +82,8 @@ def sample_positions(
             "fen": pos.fen(),
             "rating": ratings[pos.turn],
             "time_left": seconds,
+            "initial_time": initial_time,
+            "opponent_time_left": opponent_seconds,
             "increment": increment,
             "move_number": pos.fullmove_number,
             "win_chance": before,
@@ -88,5 +92,5 @@ def sample_positions(
             "in_check": pos.is_check(),
             **labels(loss, rules),
         }
-        for pos, seconds, before, legal, loss in candidates
+        for pos, seconds, opponent_seconds, before, legal, loss in candidates
     ]

@@ -1,9 +1,12 @@
 import io
 import random
+from hashlib import sha256
 
+import pandas as pd
 import pytest
 import zstandard
 
+from blunder_predictor import __main__ as runner
 from blunder_predictor import source
 
 
@@ -57,6 +60,59 @@ def test_prefilter_before_parsing_and_stop_at_exact_game_count(config, monkeypat
     assert [r["game_id"] for r in rows] == ["aBcD1234", "Zqwe1234"]
     assert "private" not in repr((rows, stats))
     assert rows[0]["rating"] == 1412 and rows[0]["mistake"] == 1
+
+
+def test_save_base_time_and_previous_opponent_clock(config):
+    config["positions"]["skip_plies"] = 2
+    [row], _ = source.collect(io.BytesIO(block(tc="300+3")), 1, config)
+    assert (row["initial_time"], row["increment"]) == (300, 3)
+    assert (row["time_left"], row["opponent_time_left"]) == (299, 295)
+
+
+def test_exclusion_set_is_bound_to_the_original_pilot(config, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    config["pilot"].update(test=2, test_ids_sha256=sha256(b"aBcD1234\nxYzA7654").hexdigest())
+    path = tmp_path / "data" / "pilot" / "test.parquet"
+    path.parent.mkdir(parents=True)
+    with pytest.raises(ValueError, match="offline"):
+        runner.pilot_exclusions(config, offline=True)
+    pd.DataFrame({"game_id": ["xYzA7654", "aBcD1234", "aBcD1234"]}).to_parquet(path)
+    expected = {"aBcD1234", "xYzA7654"}
+    assert runner.pilot_exclusions(config) == expected
+    path.unlink()
+
+    def reconstruct(split, mode, settings):
+        assert (split, mode) == ("test", "pilot")
+        return [{"game_id": game_id} for game_id in expected], {}
+
+    monkeypatch.setattr(runner, "stream_split", reconstruct)
+    assert runner.pilot_exclusions(config) == expected
+    # Swapping even one ID keeps the count but must fail the identity check.
+    pd.DataFrame({"game_id": ["xYzA7654", "other123"]}).to_parquet(path)
+    with pytest.raises(ValueError, match="original pilot"):
+        runner.pilot_exclusions(config)
+
+
+def test_full_test_omits_pilot_games_and_fills_target(config, monkeypatch):
+    config["positions"]["skip_plies"] = 2
+    config["pilot"].update(test=1, test_ids_sha256=sha256(b"pilot123").hexdigest())
+    config["full"].update(test=2, max_compressed_mib_per_file=1)
+    games = ["fresh001", "pilot123", "pilot123", "fresh002", "fresh003"]
+    content = b"".join(map(block, games)) + random.Random(1).randbytes(1024**2)
+    response = Response(zstandard.ZstdCompressor().compress(content)[:1024**2])
+    monkeypatch.setattr(source, "urlopen", lambda *a, **kw: response)
+    with pytest.raises(ValueError, match="original pilot"):
+        source.stream_split("test", "full", config)
+    excluded = {"pilot123"}
+    rows, stats = source.stream_split("test", "full", config, exclude_ids=excluded)
+    assert stats["excluded_games"] == 1 and stats["scanned"] == 4
+    assert stats["parsed"] == stats["games"] == 2
+    assert [row["game_id"] for row in rows] == ["fresh001", "fresh002"]
+    frame = pd.DataFrame(rows)
+    runner.validate_split(frame, "test", "full", config, excluded)
+    frame.loc[0, "game_id"] = "pilot123"
+    with pytest.raises(ValueError, match="contains pilot"):
+        runner.validate_split(frame, "test", "full", config, excluded)
 
 
 class Response(io.BytesIO):

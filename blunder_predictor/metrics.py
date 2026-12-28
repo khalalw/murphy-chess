@@ -53,13 +53,15 @@ def evaluate(
     *,
     resamples: int,
     seed: int,
+    difference: tuple[str, str] | None = None,
 ) -> pd.DataFrame:
     """Score fixed predictions and return 95% percentile intervals.
 
     Each draw samples the original number of games with replacement. Each row
     receives its game's multiplicity, shared across models. ROC AUC requires
     both classes and AP requires positives. Undefined draws are omitted only
-    for the affected metric.
+    for the affected metric. If difference=(a, b), also report a minus b
+    using paired score differences within each draw.
     """
     y = np.asarray(y)
     ids = np.asarray(game_ids)
@@ -69,26 +71,32 @@ def evaluate(
         raise ValueError("Expected one game ID per position")
     if resamples < 1 or not predictions:
         raise ValueError("At least one resample and one model are required")
+    if difference is not None and any(name not in predictions for name in difference):
+        raise ValueError("Both models in the difference must have predictions")
 
     games, row_game = np.unique(ids, return_inverse=True)
     y = y.astype(int)
-    scorers = [_Scorer(y, p) for p in predictions.values()]
+    scorers = {name: _Scorer(y, p) for name, p in predictions.items()}
     rng = np.random.default_rng(seed)
-    scores = np.empty((resamples + 1, len(scorers), len(METRICS)))
+    scores = {name: np.empty((resamples + 1, len(METRICS))) for name in scorers}
     weights = np.ones(len(y))
     for i in range(resamples + 1):
         if i:
             draw = rng.integers(len(games), size=len(games))
             multiplicity = np.bincount(draw, minlength=len(games))
             weights = multiplicity[row_game].astype(float)
-        for j, scorer in enumerate(scorers):
-            scores[i, j] = scorer.score(weights)
+        for name, scorer in scorers.items():
+            scores[name][i] = scorer.score(weights)
+
+    if difference is not None:
+        a, b = difference
+        scores[f"{a} - {b}"] = scores[a] - scores[b]
 
     rows = []
-    for j, model in enumerate(predictions):
+    for model, values in scores.items():
         for k, metric in enumerate(METRICS):
-            draws = scores[1:, j, k]
+            draws = values[1:, k]
             valid = draws[np.isfinite(draws)]
             lo, hi = np.quantile(valid, [0.025, 0.975]) if valid.size else (np.nan, np.nan)
-            rows.append((model, metric, scores[0, j, k], lo, hi))
+            rows.append((model, metric, values[0, k], lo, hi))
     return pd.DataFrame(rows, columns=["model", "metric", "estimate", "lower", "upper"])

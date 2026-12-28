@@ -43,6 +43,41 @@ def test_scores_and_intervals_match_sklearn_on_repeated_whole_games():
         np.testing.assert_allclose([model.lower, model.upper], expected)
 
 
+def test_paired_differences_match_sklearn_on_the_same_resampled_games():
+    ids = np.repeat(["a", "b", "c", "d"], [2, 4, 3, 2])
+    y = np.array([0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0])
+    c_plus = np.array([0.1, 0.4, 0.5, 0.5, 0.2, 0.8, 0.7, 0.1, 0.4, 0.8, 0.6])
+    d = np.array([0.3, 0.2, 0.7, 0.9, 0.1, 0.6, 0.3, 0.6, 0.5, 0.3, 0.3])
+    result = evaluate(
+        y, {"C+": c_plus, "D": d}, ids, resamples=50, seed=8, difference=("D", "C+")
+    )
+    assert list(result.model.unique()) == ["C+", "D", "D - C+"]
+    delta = result[result.model == "D - C+"]
+
+    def difference(idx):
+        return np.subtract(_reference(y[idx], d[idx]), _reference(y[idx], c_plus[idx]))
+
+    rng = np.random.default_rng(8)
+    draws = []
+    for _ in range(50):
+        games = rng.choice(np.unique(ids), size=4, replace=True)
+        idx = np.concatenate([np.flatnonzero(ids == game) for game in games])
+        draws.append(difference(idx))
+    np.testing.assert_allclose(delta.estimate, difference(slice(None)), atol=1e-14)
+    expected = np.quantile(draws, [0.025, 0.975], axis=0)
+    np.testing.assert_allclose([delta.lower, delta.upper], expected, atol=1e-14)
+
+
+def test_identical_models_have_zero_difference_and_zero_width_intervals():
+    p = [0.4, 0.3, 0.7, 0.9]
+    result = evaluate(
+        [0, 1, 0, 1], {"C+": p, "D": p}, ["a", "a", "b", "b"],
+        resamples=20, seed=42, difference=("D", "C+"),
+    )
+    delta = result[result.model == "D - C+"]
+    np.testing.assert_array_equal(delta[["estimate", "lower", "upper"]], np.zeros((4, 3)))
+
+
 def test_one_class_draws_still_contribute_to_loss_intervals():
     result = evaluate([0, 1], {"D": [0.1, 0.6]}, ["a", "b"], resamples=100, seed=7)
     metrics = result.set_index("metric")

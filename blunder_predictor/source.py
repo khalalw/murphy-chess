@@ -1,5 +1,6 @@
 """Bounded, sequential reads from the Lichess standard rated exports."""
 
+from hashlib import sha256
 import io
 import random
 import re
@@ -59,12 +60,22 @@ def parse_game(block, source):
     except (ValueError, KeyError):
         return None
     date = tags.get(b"UTCDate", b"").decode("ascii")
-    return site[1].decode("ascii"), date, ratings, increment, "1." + moves.decode("utf-8")
+    return site[1].decode("ascii"), date, ratings, initial, increment, "1." + moves.decode("utf-8")
 
 
-def collect(lines, target, config):
+def verify_pilot_ids(game_ids, config):
+    """Pin the original November cohort without committing game IDs."""
+    ids = frozenset(game_ids)
+    digest = sha256("\n".join(sorted(ids)).encode()).hexdigest()
+    if len(ids) != config["pilot"]["test"] or digest != config["pilot"]["test_ids_sha256"]:
+        raise ValueError("November game IDs do not match the original pilot")
+    return ids
+
+
+def collect(lines, target, config, *, exclude_ids=frozenset()):
     rng = random.Random(config["seed"])
     seen = set()
+    skipped = set()
     rows = []
     stats = {"scanned": 0, "with_eval": 0, "parsed": 0}
     dates = set()
@@ -78,24 +89,31 @@ def collect(lines, target, config):
         parsed = parse_game(block, config["source"])
         if parsed is None:
             continue
-        game_id, date, ratings, increment, moves = parsed
+        game_id, date, ratings, initial, increment, moves = parsed
+        if game_id in exclude_ids:
+            skipped.add(game_id)
+            continue
         if game_id in seen:
             continue
         stats["parsed"] += 1
-        positions = sample_positions(moves, game_id, ratings, increment, config["positions"], rng)
+        positions = sample_positions(moves, game_id, ratings, initial, increment,
+                                     config["positions"], rng)
         if not positions:
             continue
         seen.add(game_id)
         dates.add(date)
         rows.extend(positions)
         if len(seen) == target:
-            stats.update(games=target, positions=len(rows), dates=sorted(dates))
+            stats.update(games=target, positions=len(rows), dates=sorted(dates),
+                         excluded_games=len(skipped))
             return rows, stats
     raise RuntimeError(f"Stream ended after {len(seen)} of {target} usable games. "
                        "Check the archive format and compressed byte limit.")
 
 
-def stream_split(split, mode, config):
+def stream_split(split, mode, config, *, exclude_ids=frozenset()):
+    if mode == "full" and split == "test":
+        exclude_ids = verify_pilot_ids(exclude_ids, config)
     source = config["source"]
     url = source["base_url"] + source[split]
     limit = config[mode]["max_compressed_mib_per_file"] * 1024**2
@@ -109,7 +127,7 @@ def stream_split(split, mode, config):
         zstd = zstandard.ZstdDecompressor()
         with zstd.stream_reader(response, read_across_frames=True, closefd=False) as reader:
             with io.BufferedReader(reader) as lines:
-                rows, stats = collect(lines, config[mode][split], config)
+                rows, stats = collect(lines, config[mode][split], config, exclude_ids=exclude_ids)
         stats["compressed_bytes_read"] = limit - response.length
         stats["source"] = url
         return rows, stats

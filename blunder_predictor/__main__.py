@@ -7,8 +7,37 @@ from pathlib import Path
 from time import perf_counter
 import tomllib
 
+from .source import stream_split, verify_pilot_ids
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def pilot_exclusions(config, *, offline=False):
+    """Reconstruct the exclusion set on a fresh clone if local data is absent."""
+    import pandas as pd
+
+    path = ROOT / "data" / "pilot" / "test.parquet"
+    if path.exists():
+        ids = pd.read_parquet(path, columns=["game_id"]).game_id
+    elif offline:
+        raise ValueError("Checking exclusions offline requires the pilot test Parquet file")
+    else:
+        rows, _ = stream_split("test", "pilot", config)
+        ids = (row["game_id"] for row in rows)
+    return verify_pilot_ids(ids, config)
+
+
+def validate_split(frame, split, mode, config, excluded):
+    if not {"initial_time", "opponent_time_left"}.issubset(frame.columns):
+        raise ValueError("Missing clock columns. Rerun without --reuse.")
+    ids = set(frame.game_id)
+    if len(ids) != config[mode][split]:
+        raise ValueError(f"Unexpected {mode} {split} game count")
+    if split == "test":
+        if mode == "pilot":
+            verify_pilot_ids(ids, config)
+        elif ids.intersection(excluded):
+            raise ValueError("Full test set contains pilot games")
 
 
 def main():
@@ -30,10 +59,10 @@ def main():
     from .metrics import evaluate
     from .models import predict
     from .report import write_report
-    from .source import stream_split
 
     frames = {}
     stats = {}
+    excluded = pilot_exclusions(config, offline=args.reuse) if mode == "full" else frozenset()
     settings = {key: config[key] for key in ("seed", "source", "positions", mode)}
     for split in ("train", "test"):
         path = data / f"{split}.parquet"
@@ -47,9 +76,12 @@ def main():
         else:
             print(f"Streaming {config['source'][split]} …", flush=True)
             then = perf_counter()
-            rows, info = stream_split(split, mode, config)
+            rows, info = stream_split(split, mode, config,
+                                      exclude_ids=excluded if split == "test" else frozenset())
             frames[split] = pd.DataFrame.from_records(rows)
             del rows
+        validate_split(frames[split], split, mode, config, excluded)
+        if not args.reuse:
             frames[split].to_parquet(path, index=False)
             info["seconds"] = round(perf_counter() - then, 3)
             meta.write_text(json.dumps(dict(settings=settings, stats=info), indent=2))
@@ -66,7 +98,8 @@ def main():
     stats["model_seconds"] = round(perf_counter() - then, 3)
     then = perf_counter()
     metrics = evaluate(test.mistake, forecasts, test.game_id,
-                       resamples=config["report"]["resamples"], seed=config["seed"])
+                       resamples=config["report"]["resamples"], seed=config["seed"],
+                       difference=("D", "C+"))
     stats["scoring_seconds"] = round(perf_counter() - then, 3)
     write_report(out, train, test, forecasts, metrics, config)
     stats["elapsed_seconds"] = round(perf_counter() - start, 3)

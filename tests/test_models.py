@@ -2,12 +2,18 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from blunder_predictor import models
 from blunder_predictor.models import band, predict
 
 
 CONFIG = {
     "seed": 21,
-    "model": {"rating_cuts": [1000], "time_cuts": [30], "boost_iterations": 5},
+    "model": {
+        "rating_cuts": [1000],
+        "time_cuts": [30],
+        "band_prior_weight": 20,
+        "boost_iterations": 5,
+    },
 }
 
 
@@ -31,15 +37,19 @@ def test_band_order_and_fractional_clocks():
     assert list(result.codes) == [2, 0, 1, 1]
 
 
-def test_empirical_rates_and_unseen_cell_fallback():
-    train = positions([999, 1000, 1000, 999], [29, 29, 29, 30])
-    train["mistake"] = [0, 1, 0, 0]
-    test = positions([1000, 999, 1000, 1000], [30, 30, 29, 20])
+@pytest.mark.parametrize("weight", [0, 2, 20])
+def test_smoothed_rates_and_unseen_cell_fallback(weight):
+    train = positions([999, 999, 1000, 999], [29, 29, 29, 30])
+    train["mistake"] = [0, 0, 1, 0]
+    test = positions([1000, 999, 1000, 1000], [30, 29, 29, 20])
     # Repeated test cells and non-unique row indices must preserve order.
     test.index = [7, 4, 4, 1]
-    result = predict(train, test, CONFIG)
+    config = {**CONFIG, "model": {**CONFIG["model"], "band_prior_weight": weight}}
+    result = predict(train, test, config)
     np.testing.assert_array_equal(result["A"], [0.25] * 4)
-    np.testing.assert_array_equal(result["B"], [0.25, 0, 0.5, 0.5])
+    negative = 0.25 * weight / (weight + 2)
+    positive = (1 + 0.25 * weight) / (weight + 1)
+    np.testing.assert_allclose(result["B"], [0.25, negative, positive, positive])
 
 
 @pytest.mark.parametrize(
@@ -60,6 +70,33 @@ def test_only_boosting_uses_board_features(feature, values):
     for name in ["A", "B", "C"]:
         np.testing.assert_allclose(result[name], [0.5, 0.5])
     assert result["D"][0] > 0.5 > result["D"][1]
+    if feature == "win_chance":
+        np.testing.assert_allclose(result["C+"], result["D"])
+    else:
+        np.testing.assert_allclose(result["C+"], [0.5, 0.5])
+
+
+def test_boosters_share_fixed_settings_and_differ_only_in_features(monkeypatch):
+    fitted = []
+    classifier = models.HistGradientBoostingClassifier
+
+    def track(**kwargs):
+        fitted.append(classifier(**kwargs))
+        return fitted[-1]
+
+    monkeypatch.setattr(models, "HistGradientBoostingClassifier", track)
+    train = positions([1200, 1800] * 40, 45)
+    train["mistake"] = [1, 0] * 40
+    result = predict(train, train.iloc[:2], CONFIG)
+    assert list(result) == ["A", "B", "C", "C+", "D"]
+    c_plus, d = fitted
+    assert c_plus.get_params() == d.get_params()
+    assert c_plus.random_state == CONFIG["seed"]
+    assert c_plus.early_stopping is False
+    assert c_plus.n_iter_ == d.n_iter_ == CONFIG["model"]["boost_iterations"]
+    shared = ["rating", "time_left", "increment", "move_number", "win_chance"]
+    assert list(c_plus.feature_names_in_) == shared
+    assert list(d.feature_names_in_) == shared + ["legal_moves", "material", "in_check"]
 
 
 def test_reproducible_predictions_ignore_labels_and_other_columns():
@@ -70,9 +107,15 @@ def test_reproducible_predictions_ignore_labels_and_other_columns():
     assert clean["C"][0] > clean["C"][1]
     extra = {"result": "0-1", "move_played": "e4", "game_id": "sample"}
     noisy = predict(
-        train.assign(**extra, loss=train["mistake"] * 20),
-        test.assign(**extra, loss=[0, 20], mistake=[0, 1]),
+        train.assign(
+            **extra, loss=train["mistake"] * 20, initial_time=[180, 300] * 40,
+            opponent_time_left=[60, 10] * 40,
+        ),
+        test.assign(
+            **extra, loss=[0, 20], mistake=[0, 1], initial_time=[300, 180],
+            opponent_time_left=[10, 60],
+        ),
         CONFIG,
     )
-    for name in ["A", "B", "C", "D"]:
+    for name in ["A", "B", "C", "C+", "D"]:
         np.testing.assert_array_equal(clean[name], noisy[name])

@@ -9,7 +9,7 @@ from blunder_predictor.positions import labels, material, sample_positions, win_
 
 
 def rows(config, moves, **rules):
-    return sample_positions(moves, "abcdefgh", {chess.WHITE: 1450, chess.BLACK: 1812}, 3,
+    return sample_positions(moves, "abcdefgh", {chess.WHITE: 1450, chess.BLACK: 1812}, 180, 3,
                             {**config["positions"], "skip_plies": 0, **rules}, random.Random(1))
 
 
@@ -61,6 +61,9 @@ def test_previous_clock_same_player_and_no_lookahead(config):
     white, black = rows(config, start + "2. Nf3 { [%eval 0.00] [%clk 0:01:20] } Nc6 { [%eval -0.1] } *")
     assert (white["time_left"], white["rating"], white["ply"]) == (117, 1450, 3)
     assert (black["time_left"], black["rating"], black["ply"]) == (164, 1812, 4)
+    assert white["initial_time"] == black["initial_time"] == 180
+    assert white["opponent_time_left"] == 164
+    assert black["opponent_time_left"] == 80
     assert white["move_number"] == black["move_number"] == 2
     board = chess.Board()
     board.push_san("e4")
@@ -81,7 +84,10 @@ def test_missing_clock_and_missing_previous_eval_are_not_filled(config):
 4. Ba4 { [%eval 0.00] } *
 """
     # Black on ply 6 has no previous eval, White on ply 5 has no previous clock.
-    assert [r["ply"] for r in rows(config, moves)] == [3, 4, 7]
+    result = rows(config, moves)
+    assert [r["ply"] for r in result] == [3, 4, 7]
+    # No clock on White's second move. Don't carry forward White's first clock.
+    assert result[1]["opponent_time_left"] is None
     full = moves.replace("Bb5 {", "Bb5 { [%eval 0.00]")
     assert [r["ply"] for r in rows(config, full)] == [3, 4, 6, 7]
 

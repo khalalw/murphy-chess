@@ -10,7 +10,13 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.ticker import PercentFormatter
 
-NAMES = {"A": "Training mean", "B": "Rating × clock", "C": "Logistic regression", "D": "Gradient boosting"}
+NAMES = {
+    "A": "Training mean",
+    "B": "Smoothed bands",
+    "C": "Logistic regression",
+    "C+": "Boosting with win chance",
+    "D": "Boosting with board features",
+}
 INK, BLUE, TEAL = "#172e43", "#285cbc", "#007567"
 
 
@@ -34,7 +40,7 @@ def style(ax):
 
 
 def plot_calibration(table, out, caption):
-    fig, axes = plt.subplots(2, 2, figsize=(9, 8), layout="constrained", sharex=True, sharey=True)
+    fig, axes = plt.subplots(2, 3, figsize=(13, 8), layout="constrained", sharex=True, sharey=True)
     fig.suptitle(f"Forecasts and observed mistakes   ·   {caption}", color=INK, weight="bold")
     upper = min(1, max(0.4, np.ceil(table[["predicted", "observed"]].max().max() * 5) / 5))
     for ax, (model, name) in zip(axes.flat, NAMES.items()):
@@ -47,6 +53,18 @@ def plot_calibration(table, out, caption):
         ax.plot([0, upper], [0, upper], "--", color="#8f9ead", lw=1.2)
         ax.scatter(bins.predicted, bins.observed, s=17 + 4 * np.sqrt(bins.n),
                    color=BLUE, alpha=0.8, edgecolors="white", linewidths=0.7, zorder=3)
+    detail = axes[-1, -1]
+    detail.set_axis_off()
+    detail.set_title("Forecasts near 30%", loc="left", color=INK, weight="bold")
+    close = table[np.isclose(table.center, 0.30)]
+    entries = [("Model", "Predicted", "Observed", "Count")]
+    entries.extend((r.model, f"{r.predicted:.1%}", f"{r.observed:.1%}", f"{r.n:,}")
+                   for r in close.itertuples())
+    for i, row in enumerate(entries):
+        for j, cell in enumerate(row):
+            detail.text([0, 0.45, 0.76, 0.99][j], 0.86 - i * 0.14, cell,
+                        transform=detail.transAxes, ha="right" if j else "left",
+                        color=TEAL if i and j == 2 else INK, weight="bold" if not i else "normal")
     fig.supxlabel("Mean predicted probability   ·   Larger dots represent more positions", fontsize=11)
     fig.supylabel("Observed mistake rate", fontsize=11)
     fig.savefig(out / "calibration.png", dpi=160)
@@ -94,26 +112,32 @@ def write_report(out, train, test, predictions, metrics, config):
     lines += ["", f"95% intervals use {report['resamples']:,} whole-game bootstrap draws.", "",
               "| Model | Brier | Log loss | ROC AUC | Average precision |",
               "|---|---|---|---|---|"]
-    for key, name in NAMES.items():
-        cells = [f"{r.estimate:.4f} [{r.lower:.4f}, {r.upper:.4f}]"
+    for key, name in [*NAMES.items(), ("D - C+", "Paired difference")]:
+        fmt = ".4f" if key in NAMES else "+.5f"
+        cells = [f"{r.estimate:{fmt}} [{r.lower:{fmt}}, {r.upper:{fmt}}]"
                  for r in metrics[metrics.model == key].itertuples()]
         lines.append(f"| {key} · {name} | " + " | ".join(cells) + " |")
-    lines += ["", "![Calibration](calibration.png)", ""]
+    lines += ["", "D minus C+ is computed within each draw. Negative differences favor D for "
+              "Brier and log loss. Positive differences favor D for ROC AUC and average precision.",
+              "", "![Calibration](calibration.png)", ""]
     for row in bins[np.isclose(bins.center, 0.30)].itertuples():
         lines.append(f"- For the {row.n:,} forecasts near 30% from model {row.model}, "
                      f"the mean prediction was {row.predicted:.1%} and the observed rate was {row.observed:.1%}.")
     lines += ["", "![Rates by rating and time left](rates.png)", "", "## Random November positions", "",
               "Each link opens just before the move. Loss is in percentage points. "
               "Every blunder also counts as a mistake.", "",
-              "| Position | Rating | Seconds | Win chance | Loss | Label |",
-              "|---|---:|---:|---:|---:|---|"]
+              "All clocks are in seconds. The initial and opponent clocks are saved for review only.", "",
+              "| Position | Rating | Initial | Mover | Opponent | Win chance | Loss | Label |",
+              "|---|---:|---:|---:|---:|---:|---:|---|"]
     sample = test.sample(n=report["examples"], random_state=config["seed"])
     sample.to_csv(out / "examples.csv", index=False)
     for r in sample.itertuples():
         side = "White" if r.ply % 2 else "Black"
         label = "Blunder" if r.blunder else "Mistake" if r.mistake else "Neither"
         link = f"https://lichess.org/game/{r.game_id}#{r.ply - 1}"
-        lines.append(f"| [{side} {r.move_number}]({link}) | {r.rating} | {r.time_left:g} "
+        opponent = "—" if pd.isna(r.opponent_time_left) else f"{r.opponent_time_left:g}"
+        lines.append(f"| [{side} {r.move_number}]({link}) | {r.rating} | {r.initial_time} "
+                     f"| {r.time_left:g} | {opponent} "
                      f"| {r.win_chance:.1f}% | {r.loss:+.2f} | {label} |")
     summary = "\n".join(lines) + "\n"
     (out / "summary.md").write_text(summary)
