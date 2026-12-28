@@ -1,8 +1,10 @@
-# November 2026 · Frozen G-slim
+# Murphy 1 · November 2026 holdout
 
-Model SHA-256 `7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52`. The saved seven-input classifier used pre-move win chance from the unrestricted 5,000-node Stockfish search. It was trained on all 50,000 October games. No refitting or recalibration occurred.
+The original tables and plots use the model’s working name, **G-slim**. Commit `5b3f72c` recorded the model and pass marks before the test. Commit `7727967` added these results.
 
-Evaluated 96,951 positions from 10,000 games. The 100 original pilot game IDs were excluded. The UTC dates were 2026.11.01.
+Model SHA-256 `7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52`. The [saved seven-input classifier](../models/murphy-1.json) used pre-move win chance from the unrestricted 5,000-node Stockfish search. Training used all 50,000 October games. The test held the model and its calibration fixed.
+
+The test covered 96,951 positions from 10,000 games played on 2026.11.01 UTC. It excluded all 100 original pilot game IDs.
 
 **5 of 5 pass marks met.**
 
@@ -14,11 +16,11 @@ Evaluated 96,951 positions from 10,000 games. The 100 original pilot game IDs we
 | 30–40% absolute gap | All | 7,261 | 34.901% | 36.069% | 1.168 pp | [0.129 pp, 2.245 pp] | ≤ 3.000 pp | PASS |
 | 30–40% absolute gap | Under 1,200 | 2,112 | 35.068% | 37.263% | 2.196 pp | [0.237 pp, 4.126 pp] | ≤ 3.000 pp | PASS |
 
-The [precommitted pass marks](../README.md#november-pass-marks) apply to unrounded estimates. The 95% intervals use 1,000 draws of whole games. Calibration error weights absolute mean gaps by bin count over 20 equal-width bins. The forecast check uses the absolute difference between the actual mistake rate and mean prediction for 30% ≤ p < 40%. One pp is one percentage point.
+The [precommitted pass marks](october-2026.md#november-pass-marks) apply to unrounded estimates. The 95% intervals use 1,000 draws of whole games. Calibration error weights absolute mean gaps by bin count over 20 equal-width bins. The forecast check uses the absolute difference between the actual mistake rate and mean prediction for 30% ≤ p < 40%. One pp is one percentage point.
 
 ## Scores
 
-- November final test had 96,951 positions from 10,000 games, 19.58% mistakes and 9.53% blunders.
+The November test had 96,951 positions from 10,000 games, 19.58% mistakes and 9.53% blunders.
 
 95% intervals use 1,000 whole-game bootstrap draws.
 
@@ -28,7 +30,7 @@ The [precommitted pass marks](../README.md#november-pass-marks) apply to unround
 
 ![Calibration](november-calibration.png)
 
-- For the 4,383 forecasts near 30% (27.5% to <32.5%) from model G-slim, the mean prediction was 29.8% and the observed rate was 31.4%.
+- For the 4,383 forecasts near 30% (27.5% to <32.5%) from Murphy 1, the mean prediction was 29.8% and the observed rate was 31.4%.
 
 ## Mistake rates at the extremes
 
@@ -95,7 +97,6 @@ Divide the mover's previous clock reading by the starting time. Increments can r
 Each model groups positions by its own forecast. Bins include their lower edge and exclude their upper edge, except the last bin includes 100%. The mean is the average forecast in the bin. The observed rate is the share of positions labeled as mistakes. A dash marks an empty bin. Rates based on few positions can vary sharply.
 
 ![Calibration for all positions and lower-rated movers](november-range_calibration.png)
-
 
 ### All test positions · 96,951
 
