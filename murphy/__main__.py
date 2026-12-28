@@ -1,6 +1,8 @@
 """Predict the next move's mistake probability in a single position."""
 
 import argparse
+from decimal import Decimal
+import sys
 
 import chess.engine
 
@@ -21,6 +23,8 @@ def main(argv=None):
                         "(defaults to the standard starting position)")
     parser.add_argument("--moves", nargs="+", metavar="UCI", help="legal moves in UCI notation "
                         "leading to FEN, oldest first. Maia uses the final seven plies.")
+    parser.add_argument("--full-precision", action="store_true",
+                        help="show the full percentage instead of rounding to a whole percent")
     args = parser.parse_args(argv)
     moves = " ".join(args.moves or ()).split()
     if args.moves and not moves:
@@ -30,7 +34,10 @@ def main(argv=None):
                     history_fen=args.history_fen, moves=moves)
     except (ValueError, OSError, chess.engine.EngineError) as exc:
         parser.error(str(exc))
-    print(f"Murphy 1 estimates a {p:.2%} chance of a mistake.")
+    if not moves:
+        print("Note: Include recent moves with --moves for a more accurate estimate.", file=sys.stderr)
+    percent = f"{Decimal(str(p)):%}" if args.full_precision else f"{p:.0%}"
+    print(f"Murphy 1 estimates a {percent} chance of a mistake.")
 
 
 if __name__ == "__main__":

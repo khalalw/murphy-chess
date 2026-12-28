@@ -92,9 +92,41 @@ def test_cli_uses_legal_policy_root_score_and_seven_inputs(monkeypatch, capsys, 
     monkeypatch.setattr(chess.engine, "popen_uci", start)
     monkeypatch.setattr(frozen, "load", lambda root, config: {})
     monkeypatch.setattr(frozen, "predict", score)
-    cli.main([board.fen(), "--rating", "1500", "--opponent-rating", "1575", "--moves", "e2e4 e7e5"])
+    cli.main([board.fen(), "--rating", "1500", "--opponent-rating", "1575",
+              "--moves", "e2e4 e7e5", "--full-precision"])
     assert calls == [None, [board.parse_uci(legal[1])], "quit", "close"]
-    assert capsys.readouterr().out == "Murphy 1 estimates a 12.34% chance of a mistake.\n"
+    result = capsys.readouterr()
+    assert result.out == "Murphy 1 estimates a 12.34% chance of a mistake.\n"
+    assert result.err == ""
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    ([], "61%"),
+    (["--full-precision"], "60.65184541505064%"),
+])
+def test_cli_elephant_trap_with_history(monkeypatch, capsys, options, expected):
+    fen = "r1bqkb1r/pppn1ppp/5n2/3p2B1/3P4/2N5/PP2PPPP/R2QKBNR w KQkq - 0 6"
+    moves = "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 b8d7 c4d5 e6d5".split()
+
+    def estimate(position, rating, **overrides):
+        assert position == fen and rating == 1500
+        assert overrides["moves"] == moves
+        predict.position(position, rating, **overrides)
+        return 0.6065184541505064
+
+    monkeypatch.setattr(cli, "predict", estimate)
+    cli.main([fen, "--rating", "1500", "--moves", *moves, *options])
+    result = capsys.readouterr()
+    assert result.out == f"Murphy 1 estimates a {expected} chance of a mistake.\n"
+    assert result.err == ""
+
+
+def test_cli_without_moves_keeps_note_separate_from_prediction(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "predict", lambda *args, **kwargs: 0.36188949465344183)
+    cli.main(["r1bqkb1r/pppn1ppp/5n2/3p2B1/3P4/2N5/PP2PPPP/R2QKBNR w KQkq - 0 6", "--rating", "1500"])
+    result = capsys.readouterr()
+    assert result.out == "Murphy 1 estimates a 36% chance of a mistake.\n"
+    assert "--moves" in result.err and "more accurate" in result.err
 
 
 def test_loader_pins_name_digest_and_inputs(config, tmp_path, monkeypatch):
