@@ -2,47 +2,47 @@
 
 How likely is a rated blitz or rapid player to make a mistake on the next move? A **mistake** costs the mover at least 10 percentage points of win chance. A **blunder** costs at least 20 and also counts as a mistake.
 
-**500-game pilot complete.** Logistic regression gave the lowest Brier score and log loss. The pilot was too small to tell whether adding legal move count, material and check status helped gradient boosting. The full run is pending approval.
+**Feature selection uses October games only.** The same game always goes to the same side of the split. November is reserved for final results. The full run is pending approval.
 
-## Pilot results
+## October validation
 
-We trained on 400 October 2026 games (3,888 positions, 19.68% mistakes) and tested on 100 November games (955 positions, 19.27% mistakes). The rerun took 5.20 seconds and read 2.25 MiB of compressed data.
+The pilot sampled 3,888 positions from the original 400 October 2026 games. The split assigned 317 games to training (3,086 positions, 19.31% mistakes) and 83 to validation (802 positions, 21.07% mistakes). These are validation scores for comparing features.
 
 | Model | Brier ↓ | Log loss ↓ | ROC AUC ↑ | Average precision ↑ |
 |---|---:|---:|---:|---:|
-| A · Training mean | 0.1556 | 0.4901 | 0.5000 | 0.1927 |
-| B · Smoothed bands | 0.1530 | 0.4812 | 0.5909 | 0.2450 |
-| C · Logistic regression | **0.1517** | **0.4775** | 0.6194 | 0.2697 |
-| C+ · Boosting with win chance | 0.1576 | 0.4959 | **0.6461** | 0.2794 |
-| D · Boosting with board features | 0.1583 | 0.5027 | 0.6444 | **0.2977** |
+| A · Training mean | 0.1666 | 0.5159 | 0.5000 | 0.2107 |
+| B · Smoothed bands | **0.1648** | 0.5110 | 0.5658 | 0.2537 |
+| C · Logistic regression | 0.1650 | **0.5100** | 0.5726 | 0.2438 |
+| C+ · Boosting with win chance | 0.1682 | 0.5468 | 0.6573 | **0.3187** |
+| D · Boosting with board features | 0.1699 | 0.5405 | **0.6639** | 0.3162 |
 
 ### What do the extra board features add?
 
-C+ and D share the same gradient boosting settings. We subtracted C+ from D within each of 1,000 bootstrap draws, resampling **whole November games** with replacement and keeping the fitted models fixed. All four 95% percentile intervals include zero.
+C+ and D share the same gradient boosting settings. We subtracted C+ from D within each of 1,000 bootstrap draws, resampling **whole October validation games** with replacement and keeping the fitted models fixed. All four 95% percentile intervals include zero.
 
 | Metric | D − C+ | Paired 95% interval | Favors D when |
 |---|---:|---:|---|
-| Brier | +0.00078 | [−0.00461, +0.00666] | Negative |
-| Log loss | +0.00675 | [−0.01081, +0.02512] | Negative |
-| ROC AUC | −0.00167 | [−0.03137, +0.02784] | Positive |
-| Average precision | +0.01834 | [−0.02032, +0.05289] | Positive |
+| Brier | +0.00172 | [−0.00692, +0.00984] | Negative |
+| Log loss | −0.00631 | [−0.03105, +0.01908] | Negative |
+| ROC AUC | +0.00659 | [−0.02549, +0.03717] | Positive |
+| Average precision | −0.00247 | [−0.04744, +0.04036] | Positive |
 
 <details>
 <summary>95% intervals for each model</summary>
 
 | Model | Brier | Log loss | ROC AUC | Average precision |
 |---|---:|---:|---:|---:|
-| A | [0.1374, 0.1740] | [0.4479, 0.5329] | [0.5000, 0.5000] | [0.1627, 0.2231] |
-| B | [0.1358, 0.1708] | [0.4404, 0.5231] | [0.5379, 0.6417] | [0.1966, 0.3061] |
-| C | [0.1343, 0.1698] | [0.4372, 0.5199] | [0.5694, 0.6687] | [0.2179, 0.3321] |
-| C+ | [0.1392, 0.1774] | [0.4471, 0.5497] | [0.6077, 0.6855] | [0.2334, 0.3374] |
-| D | [0.1402, 0.1773] | [0.4511, 0.5591] | [0.6032, 0.6867] | [0.2412, 0.3614] |
+| A | [0.1453, 0.1884] | [0.4663, 0.5667] | [0.5000, 0.5000] | [0.1760, 0.2462] |
+| B | [0.1445, 0.1865] | [0.4640, 0.5628] | [0.5186, 0.6115] | [0.2124, 0.3029] |
+| C | [0.1443, 0.1871] | [0.4612, 0.5623] | [0.5200, 0.6237] | [0.2073, 0.2951] |
+| C+ | [0.1455, 0.1898] | [0.4754, 0.6157] | [0.6142, 0.7031] | [0.2678, 0.3891] |
+| D | [0.1465, 0.1928] | [0.4681, 0.6084] | [0.6208, 0.7068] | [0.2634, 0.3862] |
 
 </details>
 
-**Calibration near 30%.** Among the 63 positions where C+ predicted a mistake probability between 27.5% and 32.5%, the mean forecast was 29.9% and the observed rate was 23.8%. For D, the corresponding figures were 30.0% predicted and 24.6% observed across 61 positions.
+**Calibration near 30%.** C+ averaged 29.9% predicted against 30.0% observed across 40 validation positions. D averaged 29.8% predicted against 38.1% observed across 42 positions. Both bins cover predictions from 27.5% to below 32.5%.
 
-## Reproduce the pilot
+## Run October validation
 
 From the project root, use Python 3.12 and [uv](https://docs.astral.sh/uv/). The pilot used CPython 3.12.16, [pinned dependencies](requirements.txt) and seed 42 in [config.toml](config.toml).
 
@@ -54,9 +54,22 @@ python -m pytest -q
 python -m blunder_predictor pilot
 ```
 
-Open `reports/pilot/summary.md` for the tables, calibration plot, mistake rates by rating and clock, and ten linked positions. The same directory contains CSVs with bin counts and example FENs. Use `python -m blunder_predictor pilot --reuse` to rerun offline from the local Parquet files. Git ignores `data/` and `reports/`.
+Open `reports/pilot/validation/summary.md` for the tables, calibration plot, mistake rates by rating and clock, and ten linked positions. Use `python -m blunder_predictor pilot --reuse` to rerun offline after extracting the new columns. Git ignores `data/` and `reports/`.
 
-After approval, `python -m blunder_predictor full` targets 50,000 October games and 10,000 **other** November games. It verifies the 100 pilot IDs against a checksum, skips them before counting test games and checks for overlap even on cached runs. A fresh clone can reconstruct the IDs from the November archive.
+After approval, `python -m blunder_predictor full` runs the same validation on 50,000 October games. Both modes sample positions as before, then hash the seed and game ID to hold out roughly 20% of games. Assignments stay fixed across runs, row order and dataset growth. Choose features using only this validation split.
+
+## Final evaluation
+
+Once features are fixed, `python -m blunder_predictor full --final` refits on all 50,000 October games and evaluates on 10,000 November games. This is the only mode that opens November data. It checks the original 100 November pilot game IDs against a checksum and excludes them before counting test games. Results go to `reports/full/final/`.
+
+## Saved move columns
+
+Each position in the Parquet files includes two extra fields in UCI coordinate notation. Neither reaches the models.
+
+| Column | Contents |
+|---|---|
+| `last_8_moves` | The eight preceding plies, oldest first, including moves skipped during sampling. The list ends with the opponent's move. |
+| `move_played` | The actual next move from this position, such as `e2e4`. This is an outcome and must never be an input feature. |
 
 ## How it works
 
@@ -69,4 +82,4 @@ After approval, `python -m blunder_predictor full` targets 50,000 October games 
 
 ## Limits
 
-Analyzed games are not a random sample. Streaming the start covers only the first days of each month, here October 1 and November 1. The position cap reduces the weight of long games. Only eight November positions had under ten seconds left, so that band's rate is especially uncertain.
+Analyzed games are not a random sample. Streaming the start covers only the first days of each month, here October 1. The position cap reduces the weight of long games. Only nine validation positions had under ten seconds left. The original pilot trained on all 400 October games, so the new holdout is for development. The final November games remain unseen.

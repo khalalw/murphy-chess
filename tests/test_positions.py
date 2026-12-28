@@ -72,8 +72,36 @@ def test_previous_clock_same_player_and_no_lookahead(config):
     assert white["legal_moves"] == board.legal_moves.count()
     [different] = rows(config, start + "2. Bc4 { [%eval -3.00] [%clk 0:00:01] } 0-1")
     assert different["blunder"] == 1 and white["mistake"] == 0
-    for key in white.keys() - {"loss", "mistake", "blunder"}:
+    assert white["last_8_moves"] == ["e2e4", "e7e5"]
+    assert (white["move_played"], different["move_played"]) == ("g1f3", "f1c4")
+    for key in white.keys() - {"loss", "mistake", "blunder", "move_played"}:
         assert white[key] == different[key]
+
+
+def test_last_eight_plies_include_skipped_moves_and_stop_before_castling(config):
+    moves = """
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Bc5
+5. Nc3 { [%clk 0:02:55] } d6 { [%eval 0.00] [%clk 0:02:50] }
+6. O-O { [%eval 0.00] } O-O { [%eval 0.00] } *
+"""
+    white, black = rows(config, moves, skip_plies=10)
+    assert white["last_8_moves"] == [
+        "g1f3", "b8c6", "f1c4", "g8f6", "d2d3", "f8c5", "b1c3", "d7d6"
+    ]
+    assert white["move_played"] == "e1g1"
+    assert black["last_8_moves"] == white["last_8_moves"][1:] + ["e1g1"]
+    assert black["move_played"] == "e8g8"
+
+
+def test_promotion_piece_is_preserved_in_both_move_columns(config):
+    moves = """
+1. a4 h5 2. a5 h4 3. a6 h3
+4. axb7 { [%clk 0:02:51] } hxg2 { [%eval 0.00] [%clk 0:02:52] }
+5. bxa8=Q { [%eval 0.00] } gxh1=Q { [%eval 0.00] } *
+"""
+    white, black = rows(config, moves, skip_plies=8)
+    assert white["move_played"] == black["last_8_moves"][-1] == "b7a8q"
+    assert black["move_played"] == "g2h1q"
 
 
 def test_missing_clock_and_missing_previous_eval_are_not_filled(config):
@@ -98,6 +126,12 @@ def test_skip_plies_and_sample_without_replacement(config):
     result = rows(config, moves, skip_plies=10)
     assert len(result) == len({p["ply"] for p in result}) == 10
     assert min(p["ply"] for p in result) > 10
+    assert [p["ply"] for p in result] == random.Random(1).sample(range(11, 33), 10)
+    line = ["g1f3", "g8f6", "f3g1", "f6g8"] * 8
+    for row in result:
+        index = row["ply"] - 1
+        assert row["last_8_moves"] == line[index - 8:index]
+        assert row["move_played"] == line[index]
     assert result == rows(config, moves, skip_plies=10)
     assert min(p["ply"] for p in rows(config, moves, skip_plies=10, per_game=99)) == 11
 

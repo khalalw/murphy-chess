@@ -1,4 +1,4 @@
-"""November diagnostics. The audit table links to the board before each decision."""
+"""October validation or November final results, with pre-move audit links."""
 
 import matplotlib
 import numpy as np
@@ -96,9 +96,10 @@ def plot_rates(test, config, out, caption):
     pd.concat(groups).to_csv(out / "rates.csv", index=False)
 
 
-def write_report(out, train, test, predictions, metrics, config):
+def write_report(out, train, test, predictions, metrics, config, *, final):
     report = config["report"]
-    caption = f"November {out.name}, {test.game_id.nunique():,} games"
+    evaluation = "November final test" if final else "October validation"
+    caption = f"{evaluation}, {test.game_id.nunique():,} games"
     metrics.to_csv(out / "metrics.csv", index=False)
     bins = reliability(test.mistake, predictions, report["calibration_step"])
     bins.to_csv(out / "calibration.csv", index=False)
@@ -106,7 +107,7 @@ def write_report(out, train, test, predictions, metrics, config):
     plot_rates(test, config, out, caption)
 
     lines = [f"# {caption}", ""]
-    for month, frame in [("October", train), ("November", test)]:
+    for month, frame in [("October training", train), (evaluation, test)]:
         lines.append(f"- {month} had {len(frame):,} positions from {frame.game_id.nunique():,} games, "
                      f"{frame.mistake.mean():.2%} mistakes and {frame.blunder.mean():.2%} blunders.")
     lines += ["", f"95% intervals use {report['resamples']:,} whole-game bootstrap draws.", "",
@@ -123,14 +124,15 @@ def write_report(out, train, test, predictions, metrics, config):
     for row in bins[np.isclose(bins.center, 0.30)].itertuples():
         lines.append(f"- For the {row.n:,} forecasts near 30% from model {row.model}, "
                      f"the mean prediction was {row.predicted:.1%} and the observed rate was {row.observed:.1%}.")
-    lines += ["", "![Rates by rating and time left](rates.png)", "", "## Random November positions", "",
+    lines += ["", "![Rates by rating and time left](rates.png)", "", f"## Random {evaluation} positions", "",
               "Each link opens just before the move. Loss is in percentage points. "
               "Every blunder also counts as a mistake.", "",
               "All clocks are in seconds. The initial and opponent clocks are saved for review only.", "",
               "| Position | Rating | Initial | Mover | Opponent | Win chance | Loss | Label |",
               "|---|---:|---:|---:|---:|---:|---:|---|"]
     sample = test.sample(n=report["examples"], random_state=config["seed"])
-    sample.to_csv(out / "examples.csv", index=False)
+    # Arrow reads lists back as arrays. Use identical UCI text on fresh and cached runs.
+    sample.assign(last_8_moves=sample.last_8_moves.map(" ".join)).to_csv(out / "examples.csv", index=False)
     for r in sample.itertuples():
         side = "White" if r.ply % 2 else "Black"
         label = "Blunder" if r.blunder else "Mistake" if r.mistake else "Neither"

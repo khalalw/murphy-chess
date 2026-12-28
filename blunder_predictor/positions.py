@@ -75,11 +75,16 @@ def sample_positions(
 
     if len(candidates) > rules["per_game"]:
         candidates = rng.sample(candidates, rules["per_game"])
+    # The complete main line includes skipped and unsampled plies. A pre-move
+    # board's ply count is the exclusive end of its history in this list.
+    moves = [move.uci() for move in board.move_stack]
     return [
         {
             "game_id": game_id,
             "ply": pos.ply() + 1,
             "fen": pos.fen(),
+            "last_8_moves": moves[max(0, pos.ply() - 8):pos.ply()],
+            "move_played": moves[pos.ply()],
             "rating": ratings[pos.turn],
             "time_left": seconds,
             "initial_time": initial_time,

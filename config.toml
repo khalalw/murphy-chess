@@ -1,4 +1,6 @@
 seed = 42
+# Stable whole-game split for feature selection within October.
+validation_fraction = 0.20
 
 [source]
 base_url = "https://database.lichess.org/standard/"

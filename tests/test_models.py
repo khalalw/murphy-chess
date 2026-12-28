@@ -119,3 +119,22 @@ def test_reproducible_predictions_ignore_labels_and_other_columns():
     )
     for name in ["A", "B", "C", "C+", "D"]:
         np.testing.assert_array_equal(clean[name], noisy[name])
+
+
+@pytest.mark.parametrize("column", ["move_played", "last_8_moves"])
+def test_move_columns_cannot_predict_the_label_even_if_perfectly_correlated(column):
+    train = positions([1400] * 80, 45)
+    train["mistake"] = [0, 1] * 40
+    test = train.iloc[:2].drop(columns="mistake")
+    for features in (models.LOGISTIC_FEATURES, models.C_PLUS_FEATURES, models.BOOSTING_FEATURES):
+        assert column not in features
+    # Every allowed input is constant. Deliberately encode the answer in this column.
+    values = ["e2e4", "d2d4"] if column == "move_played" else [["e2e4"] * 8, ["d2d4"] * 8]
+    train[column] = values * 40
+    test[column] = values
+    original = predict(train, test, CONFIG)
+    test[column] = values[::-1]
+    reversed_moves = predict(train, test, CONFIG)
+    for name in ["A", "B", "C", "C+", "D"]:
+        np.testing.assert_allclose(original[name], [0.5, 0.5])
+        np.testing.assert_array_equal(original[name], reversed_moves[name])

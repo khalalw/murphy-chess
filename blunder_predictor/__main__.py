@@ -1,6 +1,7 @@
-"""Run a pilot or the full experiment. Both use disjoint output directories."""
+"""Validate on October games by default. Reserve November for the final evaluation."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,20 @@ import tomllib
 from .source import stream_split, verify_pilot_ids
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def october_holdout(october, config):
+    """Assign by game ID, independently of row order, sampling RNG and dataset size."""
+    seed = config["seed"]
+    cutoff = int(config["validation_fraction"] * 2**64)
+    held_out = {
+        game_id for game_id in october.game_id.unique()
+        if int.from_bytes(sha256(f"{seed}:{game_id}".encode()).digest()[:8]) < cutoff
+    }
+    mask = october.game_id.isin(held_out)
+    if not mask.any() or mask.all():
+        raise ValueError("October must have games in both training and validation")
+    return october.loc[~mask], october.loc[mask]
 
 
 def pilot_exclusions(config, *, offline=False):
@@ -28,8 +43,9 @@ def pilot_exclusions(config, *, offline=False):
 
 
 def validate_split(frame, split, mode, config, excluded):
-    if not {"initial_time", "opponent_time_left"}.issubset(frame.columns):
-        raise ValueError("Missing clock columns. Rerun without --reuse.")
+    required = {"initial_time", "opponent_time_left", "last_8_moves", "move_played"}
+    if not required.issubset(frame.columns):
+        raise ValueError("Missing clock or move columns. Rerun without --reuse.")
     ids = set(frame.game_id)
     if len(ids) != config[mode][split]:
         raise ValueError(f"Unexpected {mode} {split} game count")
@@ -40,15 +56,20 @@ def validate_split(frame, split, mode, config, excluded):
             raise ValueError("Full test set contains pilot games")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["pilot", "full"])
     parser.add_argument("--reuse", action="store_true", help="Use previously extracted Parquet files")
-    args = parser.parse_args()
+    parser.add_argument("--final", action="store_true",
+                        help="Refit on all October games and evaluate on November (full only)")
+    args = parser.parse_args(argv)
+    if args.final and args.mode != "full":
+        parser.error("--final requires full. The November pilot games are retired.")
     mode = args.mode
+    phase = "final" if args.final else "validation"
     start = perf_counter()
     config = tomllib.loads((ROOT / "config.toml").read_text())
-    data, out = ROOT / "data" / mode, ROOT / "reports" / mode
+    data, out = ROOT / "data" / mode, ROOT / "reports" / mode / phase
     data.mkdir(parents=True, exist_ok=True)
     out.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".cache" / "matplotlib"))
@@ -57,20 +78,23 @@ def main():
     import pandas as pd
 
     from .metrics import evaluate
-    from .models import predict
+    from .models import BOOSTING_FEATURES, predict
     from .report import write_report
 
     frames = {}
-    stats = {}
-    excluded = pilot_exclusions(config, offline=args.reuse) if mode == "full" else frozenset()
+    stats = {"phase": phase}
+    excluded = pilot_exclusions(config, offline=args.reuse) if args.final else frozenset()
     settings = {key: config[key] for key in ("seed", "source", "positions", mode)}
-    for split in ("train", "test"):
+    splits = ("train", "test") if args.final else ("train",)
+    for split in splits:
         path = data / f"{split}.parquet"
         meta = path.with_suffix(".json")
-        if args.reuse:
+        # Reuse the exact October sample for the final refit when available.
+        cached = args.reuse or (args.final and split == "train" and path.exists())
+        if cached:
             saved = json.loads(meta.read_text())
             if settings != saved["settings"]:
-                raise ValueError(f"Extraction settings changed. Rerun {mode} without --reuse.")
+                raise ValueError(f"Extraction settings changed. Rerun {mode} without flags.")
             frames[split] = pd.read_parquet(path)
             info = saved["stats"]
         else:
@@ -81,7 +105,7 @@ def main():
             frames[split] = pd.DataFrame.from_records(rows)
             del rows
         validate_split(frames[split], split, mode, config, excluded)
-        if not args.reuse:
+        if not cached:
             frames[split].to_parquet(path, index=False)
             info["seconds"] = round(perf_counter() - then, 3)
             meta.write_text(json.dumps(dict(settings=settings, stats=info), indent=2))
@@ -90,18 +114,26 @@ def main():
               f"{info['compressed_bytes_read'] / 1024**2:.2f} MiB, "
               f"{info['seconds']:.2f}s extraction", flush=True)
 
-    train, test = frames["train"], frames["test"]
+    if args.final:
+        train, test = frames["train"], frames["test"]
+    else:
+        train, test = october_holdout(frames["train"], config)
+        stats["validation_fraction"] = config["validation_fraction"]
+    stats["fit_games"] = train.game_id.nunique()
+    stats["evaluation_games"] = test.game_id.nunique()
     if set(train.game_id).intersection(test.game_id):
         raise ValueError("Train and test games overlap")
     then = perf_counter()
-    forecasts = predict(train, test, config)
+    # Pass only the union of the five existing feature lists, plus training labels.
+    # In particular, move_played must never reach a model, even during fitting.
+    forecasts = predict(train[[*BOOSTING_FEATURES, "mistake"]], test[BOOSTING_FEATURES], config)
     stats["model_seconds"] = round(perf_counter() - then, 3)
     then = perf_counter()
     metrics = evaluate(test.mistake, forecasts, test.game_id,
                        resamples=config["report"]["resamples"], seed=config["seed"],
                        difference=("D", "C+"))
     stats["scoring_seconds"] = round(perf_counter() - then, 3)
-    write_report(out, train, test, forecasts, metrics, config)
+    write_report(out, train, test, forecasts, metrics, config, final=args.final)
     stats["elapsed_seconds"] = round(perf_counter() - start, 3)
     stats["reuse"] = args.reuse
     log = "replay.json" if args.reuse else "run.json"
