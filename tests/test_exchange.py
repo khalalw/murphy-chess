@@ -1,7 +1,7 @@
 import chess
 import pytest
 
-from blunder_predictor.exchange import exchange_features
+from murphy.exchange import exchange_features
 
 
 @pytest.mark.parametrize("fen,expected", [

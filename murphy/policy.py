@@ -266,7 +266,7 @@ def cached_features(folder, size, chunk):
     for i in range(0, size, chunk):
         path = folder / f"{i:07d}.npy"
         if not path.exists():
-            raise ValueError("Missing policy cache. Run python -m blunder_predictor.policy compute")
+            raise ValueError("Missing policy cache. Run python -m murphy.policy compute")
         array = np.load(path, allow_pickle=False)
         if array.shape != (min(size - i, chunk), len(OUTPUTS)) or not np.isfinite(array).all():
             raise ValueError(f"Invalid policy cache chunk {i}")
@@ -300,7 +300,7 @@ def main():
         record.write_text(json.dumps(check, indent=2))
     else:
         if not record.exists():
-            parser.error("Run python -m blunder_predictor.policy benchmark on this dataset first")
+            parser.error("Run python -m murphy.policy benchmark on this dataset first")
         compute(table, folder, assets, settings, json.loads(record.read_text()))
 
 

@@ -10,6 +10,7 @@ MARKERS = {
     "Local": dict(marker="D", facecolors="none", edgecolors="#b74915", linewidths=1.5),
     "G": dict(marker="o", color="#285cbc", edgecolors="white", linewidths=0.7),
     "G-lite": dict(marker="D", facecolors="none", edgecolors="#b74915", linewidths=1.5),
+    "Murphy 1": dict(marker="+", color="#007567", linewidths=1.8),
     "G-slim": dict(marker="+", color="#007567", linewidths=1.8),
 }
 

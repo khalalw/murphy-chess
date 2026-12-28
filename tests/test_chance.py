@@ -9,7 +9,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from blunder_predictor import chance, policy
+from murphy import chance, policy
 
 
 @pytest.fixture
@@ -37,14 +37,14 @@ def tiny(tmp_path, monkeypatch, config):
         np.save(folder / f"{i:07d}.npy", reference[i:i+5])
     executable = tmp_path / "engine"
     executable.write_bytes(b"synthetic engine")
-    monkeypatch.setattr(chance.experiment.shutil, "which", lambda _: str(executable))
+    monkeypatch.setattr(chance.sample_cache.shutil, "which", lambda _: str(executable))
     _, _, folder = chance._location(tmp_path, key, "cpu", config)
     predictions = pd.DataFrame({
         "row_id": np.arange(len(p)), "moves": [["e2e4", "d2d4"]] * len(p),
         "probabilities": [[v, 1-v] for v in p], "covered": 1.0,
     })
     for i in (0, 5):
-        chance.experiment.save_parquet(predictions.iloc[i:i+5], folder / f"moves-{i:07d}.parquet")
+        chance.sample_cache.save_parquet(predictions.iloc[i:i+5], folder / f"moves-{i:07d}.parquet")
     return table, predictions, folder, p
 
 
@@ -60,7 +60,7 @@ def test_resume_only_missing_batches_and_restore_order(tiny, config, tmp_path, m
     for key, val in _results(1)[0].items():
         part[key] = [val] * len(part)
     part["mistake_chance"] = expected[part.row_id]
-    chance.experiment.save_parquet(part, folder / "reused.parquet")
+    chance.sample_cache.save_parquet(part, folder / "reused.parquet")
     read = pq.read_table
 
     def guarded(path, *, columns, **kwargs):

@@ -6,8 +6,8 @@ import pandas as pd
 import pytest
 import zstandard
 
-from blunder_predictor import __main__ as runner
-from blunder_predictor import source
+from murphy import reproduce as runner
+from murphy import source
 
 
 def block(game_id="aBcD1234", tc="300+0", extra="", path="game/"):

@@ -6,10 +6,10 @@ import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from blunder_predictor.metrics import evaluate
+from murphy.metrics import evaluate
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(__file__).parents[1] / ".cache" / "matplotlib"))
-from blunder_predictor.report import (
+from murphy.report import (
     G_PAIRS, NAMES, rating_risk, rating_tables, risk_rates, time_share_rates, write_report,
 )
 

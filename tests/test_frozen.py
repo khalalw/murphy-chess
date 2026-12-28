@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from blunder_predictor import export, frozen, local_eval
+from murphy import export, frozen, local_eval
 
 
 FEATURES = ["rating", "win_chance", "mistake_chance", "top_probability",
@@ -123,3 +123,20 @@ def test_root_scores_reject_inconsistent_or_incomplete_cache(tmp_path, row_id, c
     pd.DataFrame([[row_id, chance, value]], columns=fields).to_parquet(tmp_path / "scores-0.parquet")
     with pytest.raises(ValueError, match="Inconsistent"):
         local_eval.root_scores(tmp_path, chances)
+
+
+def test_murphy_1_release_matches_original_on_synthetic_inputs(config):
+    from murphy.reproduce import ROOT
+
+    digest = "7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52"
+    assert config["frozen"]["sha256"] == digest
+    model = frozen.load(ROOT, config)
+    rows = pd.DataFrame([
+        [900, 50, .33, .5, .25, 1.5, 4],
+        [1500, 75, .25, .4, .15, 2., 6],
+        [2000, 34., 0., .8, .7, .9, 2],
+        [1150, 56., 1., .9, .85, .5, 2],
+    ], columns=FEATURES)
+    # Recorded with the frozen reader from 7727967. Allow for platform exp rounding.
+    expected = [0.3641704762100857, 0.2862316087205804, 0.09090977398792234, 0.8231887601611283]
+    np.testing.assert_allclose(frozen.predict(model, rows), expected, atol=1e-15, rtol=0)

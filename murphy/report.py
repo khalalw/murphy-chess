@@ -25,9 +25,10 @@ NAMES = {
     "G": "F with mistake chance",
     "G-lite": "G without clock inputs",
     "G-slim": "Seven inputs",
+    "Murphy 1": "Seven inputs",
 }
 INK, BLUE, TEAL = "#172e43", "#285cbc", "#007567"
-RISK_MODELS = ("D", "E", "F", "G", "G-lite", "G-slim")
+RISK_MODELS = ("D", "E", "F", "G", "G-lite", "G-slim", "Murphy 1")
 G_PAIRS = (("G", "F"), ("G-lite", "G"), ("G-slim", "G-lite"))
 
 

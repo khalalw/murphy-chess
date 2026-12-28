@@ -58,17 +58,17 @@ def validate_split(frame, split, mode, config, excluded):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["pilot", "full"])
+    parser.add_argument("mode", nargs="?", default="full", choices=["pilot", "full"])
     parser.add_argument("--reuse", action="store_true", help="Use previously extracted Parquet files")
     parser.add_argument("--through", choices=("D", "E", "F", "G", "G-lite", "G-slim"), default=None,
                         help="Last model to include. Models beyond D require full mode.")
     parser.add_argument("--final", action="store_true",
-                        help="Score the frozen local G-slim JSON once on November (full only)")
+                        help="Score the frozen Murphy 1 JSON once on November (full only)")
     args = parser.parse_args(argv)
     if args.final and args.mode != "full":
         parser.error("--final requires full. The November pilot games are retired.")
     if args.final and args.through not in (None, "G-slim"):
-        parser.error("The final evaluation is fixed to the saved local G-slim model")
+        parser.error("The final evaluation is fixed to the saved Murphy 1 model")
     args.through = args.through or "D"
     if args.through != "D" and args.mode != "full":
         parser.error("Models beyond D require full mode")

@@ -7,8 +7,8 @@ import pandas as pd
 import pytest
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from blunder_predictor import final_eval, frozen
-from blunder_predictor.__main__ import ROOT
+from murphy import final_eval, frozen
+from murphy.reproduce import ROOT
 
 
 def test_holdout_scores_saved_json_once_and_publishes_only_aggregates(tmp_path, monkeypatch, config):
@@ -53,7 +53,7 @@ def test_holdout_scores_saved_json_once_and_publishes_only_aggregates(tmp_path, 
     final_eval.run(tmp_path, config, data, out)
     np.testing.assert_array_equal(np.load(out / "predictions.npy"), expected)
     assert len(pd.read_csv(out / "checks.csv")) == 5
-    assert pd.read_csv(out / "metrics.csv").model.unique().tolist() == ["G-slim"]
+    assert pd.read_csv(out / "metrics.csv").model.unique().tolist() == ["Murphy 1"]
     public = tmp_path / "results"
     body = (public / "november-2026.md").read_text()
     assert "private" not in body and "forbidden" not in body and ".csv" not in body

@@ -7,7 +7,7 @@ import numpy as np
 import pyarrow as pa
 import pytest
 
-from blunder_predictor import policy
+from murphy import policy
 
 
 def test_tokens_follow_each_frames_mover_and_repeat_the_first():

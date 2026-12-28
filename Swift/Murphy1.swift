@@ -1,7 +1,7 @@
 import Foundation
 
-/// A G-slim histogram gradient boosting classifier exported as JSON.
-public struct GSlim {
+/// A Murphy 1 histogram gradient boosting classifier exported as JSON.
+public struct Murphy1 {
     public static let featureNames = [
         "rating", "win_chance", "mistake_chance", "top_probability",
         "top_gap", "entropy", "moves_at_5pct"

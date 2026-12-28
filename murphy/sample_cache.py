@@ -1,4 +1,4 @@
-"""October-only experiment combining Maia move probabilities and Stockfish losses."""
+"""Build the initial 40,000 cached scores in the original October batch order."""
 
 import argparse
 import asyncio
@@ -16,7 +16,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from . import policy, search
-from .__main__ import ROOT, october_holdout
+from .reproduce import ROOT, october_holdout
 
 
 def sample_games(frame, target, rng):
@@ -168,7 +168,7 @@ def run_engine(action, config, selected, rows, reference, cache, device):
     executable, binary, folder = engine_cache(cache, spec, rules)
     benchmark = folder / "benchmark.json"
     if action != "benchmark" and not benchmark.exists():
-        raise ValueError("Run python -m blunder_predictor.experiment benchmark first")
+        raise ValueError("Run python -m murphy.sample_cache benchmark first")
     parts = [(folder / f"{lo:05d}.parquet", lo, hi) for lo, hi in chunks(total, spec)]
     if action == "benchmark":
         parts = parts[:1]
@@ -176,7 +176,7 @@ def run_engine(action, config, selected, rows, reference, cache, device):
     missing = [(path, lo, hi) for path, lo, hi in parts
                if not path.exists() or not benchmark.exists()]
     if missing and action == "report":
-        raise ValueError("Incomplete cache. Run python -m blunder_predictor.experiment compute")
+        raise ValueError("Incomplete cache. Run python -m murphy.sample_cache compute")
     if missing:
         size = first if action == "benchmark" else total
         start = time.perf_counter()
@@ -210,57 +210,15 @@ def run_engine(action, config, selected, rows, reference, cache, device):
     return scores
 
 
-def report(scores, data, config):
-    """Join cached predictions to the same rows of the existing F feature matrix."""
-    from . import comparison, features, models
-
-    path = data / "train.parquet"
-    available = pq.read_schema(path).names
-    fields = dict.fromkeys(["game_id", "mistake", *policy.INPUTS, *models.F_FEATURES])
-    october = pd.read_parquet(path, columns=[name for name in fields if name in available])
-    pd.testing.assert_frame_equal(scores[["row_id", "split"]], sample(october[["game_id"]], config))
-    full = features.extend(october, data, config, through="F")
-    selected = full.iloc[scores.row_id][["game_id", "mistake", *models.F_FEATURES]].reset_index(drop=True)
-    selected["mistake_chance"] = scores.mistake_chance.to_numpy()
-    out = ROOT / "reports" / "full" / "experiment"
-    train = selected.loc[scores.split == "training"]
-    validation = selected.loc[scores.split == "validation"]
-    comparison.run(train, validation, config, out)
-    counts = scores[["split", "covered"]].assign(
-        moves=scores.moves.map(len), reached=scores.covered >= config["experiment"]["coverage"])
-    coverage = counts.groupby("split").agg(positions=("moves", "size"), mean_moves=("moves", "mean"),
-                                          mean_coverage=("covered", "mean"), reached=("reached", "sum"))
-    coverage.to_csv(out / "coverage.csv")
-    c = coverage.loc["validation"]
-    spec = config["experiment"]
-    zeros = validation.loc[validation.mistake_chance == 0, "mistake"]
-    ones = validation.loc[validation.mistake_chance == 1, "mistake"]
-    with (out / "summary.md").open("a") as summary:
-        summary.write(
-            f"\n## Search coverage and extreme predictions\n\n"
-            f"Each search used a {spec['nodes']:,}-node limit. On validation, the shortlists averaged "
-            f"{c.mean_moves:.2f} legal moves and covered {c.mean_coverage:.2%} of Maia’s probability. "
-            f"{int(c.reached):,} positions reached {spec['coverage']:.0%} coverage. The rest hit the "
-            f"{spec['max_moves']}-move cap first.\n\n"
-            f"The raw estimate was zero on {len(zeros):,} positions, including {zeros.sum():,} mistakes. "
-            f"It was one on {len(ones):,} positions, including {len(ones)-ones.sum():,} non-mistakes. "
-            "Log loss clips probabilities only at machine precision.\n"
-        )
-    print(coverage.to_string())
-    print(f"Report saved in {out}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["benchmark", "compute", "report"])
+    parser.add_argument("action", choices=["benchmark", "compute"])
     args = parser.parse_args()
     os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".cache" / "matplotlib"))
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     config = tomllib.loads((ROOT / "config.toml").read_text())
     data = ROOT / "data" / "full"
-    scores = run_engine(args.action, config, *inputs(data, config))
-    if args.action == "report":
-        report(scores, data, config)
+    run_engine(args.action, config, *inputs(data, config))
 
 
 if __name__ == "__main__":

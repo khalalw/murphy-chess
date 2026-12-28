@@ -10,7 +10,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 
 from . import frozen
-from .__main__ import ROOT
+from .reproduce import ROOT
 from .local_eval import october
 from .models import G_SLIM_FEATURES
 
@@ -57,11 +57,12 @@ def main():
                              coverage=config["experiment"]["coverage"],
                              maia_sha256=config["policy"]["weights_sha256"])
     raw = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode() + b"\n"
-    path = ROOT / "models" / "g-slim.json"
+    path = ROOT / config["frozen"]["path"]
     path.parent.mkdir(exist_ok=True)
     if path.exists() and path.read_bytes() != raw:
         raise ValueError("Export differs from the existing model. Refusing to overwrite it.")
     tmp = ROOT / ".cache" / "export.json"
+    tmp.parent.mkdir(exist_ok=True)
     tmp.write_bytes(raw)
     expected = estimator.predict_proba(x)[:, 1]
     actual = frozen.predict(frozen.read_model(tmp), x)

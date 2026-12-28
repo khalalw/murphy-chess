@@ -12,8 +12,8 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
-from . import experiment, policy, search
-from .__main__ import ROOT
+from . import sample_cache, policy, search
+from .reproduce import ROOT
 
 
 def _atomic_json(path, record):
@@ -54,15 +54,15 @@ def _sample(data, config, folder, split):
     if not reused.exists():
         old = pd.DataFrame({"row_id": pd.Series(dtype="int64")})
         if split == "train" and (data / "experiment").is_dir():
-            args = experiment.inputs(data, config)
+            args = sample_cache.inputs(data, config)
             previous = args[3] / folder.name
             if (previous / "benchmark.json").exists() and all(
                 (previous / f"{lo:05d}.parquet").exists()
-                for lo, _ in experiment.chunks(len(args[0]), config["experiment"])
+                for lo, _ in sample_cache.chunks(len(args[0]), config["experiment"])
             ):
-                old = experiment.run_engine("report", config, *args).drop(columns="split")
+                old = sample_cache.run_engine("report", config, *args).drop(columns="split")
         # Freeze the work list even if the earlier sample is moved or deleted.
-        experiment.save_parquet(old, reused)
+        sample_cache.save_parquet(old, reused)
     return pd.read_parquet(reused)
 
 
@@ -92,7 +92,7 @@ def _shortlists(table, reference, folder, device, config):
                 moves, weights = search.shortlist(legal, probs, spec["coverage"], spec["max_moves"])
                 records.append(dict(row_id=i + len(records), moves=moves,
                                     probabilities=weights, covered=sum(weights)))
-            experiment.save_parquet(pd.DataFrame(records), folder / f"moves-{i:07d}.parquet")
+            sample_cache.save_parquet(pd.DataFrame(records), folder / f"moves-{i:07d}.parquet")
             print(f"Maia {i+len(rows):,}/{len(table):,} in {perf_counter()-start:.1f}s", flush=True)
 
 
@@ -129,7 +129,7 @@ def _collect(folder, reference, config, reused):
         if (not part.row_id.is_unique or idx.min() < 0 or idx.max() >= len(result)
                 or np.isfinite(result[idx]).any()):
             raise ValueError("Duplicate or invalid mistake-chance row")
-        experiment.check_scores(part, reference[idx], config)
+        sample_cache.check_scores(part, reference[idx], config)
         result[idx] = part.mistake_chance
     if not np.isfinite(result).all():
         raise ValueError("Incomplete scores. Resume the mistake-chance job.")
@@ -139,7 +139,7 @@ def _collect(folder, reference, config, reused):
 def _location(data, key, device, config):
     cache = data / "chance" / f"{key}-{device}"
     cache.mkdir(parents=True, exist_ok=True)
-    return experiment.engine_cache(cache, config["experiment"], config["positions"])
+    return sample_cache.engine_cache(cache, config["experiment"], config["positions"])
 
 
 def load(table, data, config):
@@ -151,7 +151,7 @@ def load(table, data, config):
     path = folder / "chance.npy"
     record = folder / "complete.json"
     if not path.exists() or not record.exists():
-        raise ValueError("Missing mistake chance. Run python -m blunder_predictor.chance")
+        raise ValueError("Missing mistake chance. Run python -m murphy.chance")
     info = json.loads(record.read_text())
     if info["sha256"] != hashlib.sha256(path.read_bytes()).hexdigest():
         raise ValueError("Mistake-chance checksum mismatch")
@@ -184,8 +184,8 @@ def prepare(data: Path, config: dict, split: str, *, policy_only=False):
         nonlocal done
         scored = pd.concat([part.drop(columns="fen").reset_index(drop=True),
                             pd.DataFrame(results)], axis=1)
-        experiment.check_scores(scored, reference[scored.row_id], config)
-        experiment.save_parquet(scored, path)
+        sample_cache.check_scores(scored, reference[scored.row_id], config)
+        sample_cache.save_parquet(scored, path)
         done += len(part)
         elapsed = perf_counter() - start
         left = elapsed * (len(table) - done) / (done - initial)

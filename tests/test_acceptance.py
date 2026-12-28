@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.metrics import roc_auc_score
 
-from blunder_predictor.acceptance import evaluate_checks
+from murphy.acceptance import evaluate_checks
 
 
 @pytest.fixture

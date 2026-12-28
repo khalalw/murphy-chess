@@ -5,7 +5,7 @@ import chess
 import chess.engine
 import pytest
 
-from blunder_predictor.positions import labels, material, sample_positions, win_chance
+from murphy.positions import labels, material, sample_positions, win_chance
 
 
 def rows(config, moves, **rules):

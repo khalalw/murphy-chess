@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from blunder_predictor.range_calibration import calibration_table, write_calibration
+from murphy.range_calibration import calibration_table, write_calibration
 
 os.environ.setdefault("MPLCONFIGDIR", str(Path(__file__).parents[1] / ".cache" / "matplotlib"))
 

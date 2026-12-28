@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from blunder_predictor.calibration_error import calibration_errors
+from murphy.calibration_error import calibration_errors
 
 
 def _errors(y, p):

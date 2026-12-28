@@ -10,7 +10,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from . import chance, policy
-from .__main__ import ROOT, october_holdout
+from .reproduce import ROOT, october_holdout
 from .calibration_error import calibration_errors
 from .metrics import evaluate
 from .models import G_SLIM_FEATURES, boosted

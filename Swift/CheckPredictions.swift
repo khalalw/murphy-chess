@@ -15,11 +15,11 @@ struct CheckPredictions {
         var count = 0
         var maxError = 0.0
         do {
-            let model = try GSlim(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+            let model = try Murphy1(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
             while let line = readLine() {
                 let fields = line.split(separator: ",", omittingEmptySubsequences: false)
                 let values = fields.compactMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                guard fields.count == GSlim.featureNames.count + 1, values.count == fields.count,
+                guard fields.count == Murphy1.featureNames.count + 1, values.count == fields.count,
                       let expected = values.last, (0...1).contains(expected) else {
                     fail("Invalid CSV row \(count + 1)")
                 }

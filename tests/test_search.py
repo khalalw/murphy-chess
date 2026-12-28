@@ -7,7 +7,7 @@ import chess.engine
 import numpy as np
 import pytest
 
-from blunder_predictor import search
+from murphy import search
 
 
 def test_shortlist_is_the_shortest_prefix_reaching_coverage():

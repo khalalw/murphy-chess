@@ -7,7 +7,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
-from blunder_predictor.metrics import evaluate
+from murphy.metrics import evaluate
 
 
 def _reference(y, p):

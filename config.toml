@@ -78,7 +78,7 @@ hash_mib = 1
 chunk_size = 500
 
 [frozen]
-path = "models/g-slim.json"
+path = "models/murphy-1.json"
 sha256 = "7d262056ce0ce32f21efc48e40c061da58780778293521f356c127cf7c3ccb52"
 
 [acceptance]

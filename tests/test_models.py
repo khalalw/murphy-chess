@@ -2,8 +2,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from blunder_predictor import models
-from blunder_predictor.models import band, predict
+from murphy import models
+from murphy.models import band, predict
 
 
 CONFIG = {

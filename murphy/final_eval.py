@@ -1,4 +1,4 @@
-"""Score the frozen October JSON on the November holdout exactly once."""
+"""Score the frozen Murphy 1 JSON on the November holdout exactly once."""
 
 import json
 import shutil
@@ -9,7 +9,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from . import chance, frozen
-from .__main__ import pilot_exclusions, validate_split
+from .reproduce import pilot_exclusions, validate_split
 from .acceptance import evaluate_checks
 from .local_eval import cached_inputs
 from .metrics import evaluate
@@ -78,21 +78,21 @@ def decision_table(checks):
 
 def report_once(test, p, out, results, config, stats):
     """Only aggregate results enter Git. Keep game examples and predictions local."""
-    predictions = {"G-slim": p}
+    predictions = {"Murphy 1": p}
     checks = evaluate_checks(test, p, config)
     checks.to_csv(out / "checks.csv", index=False)
     scores = evaluate(test.mistake, predictions, test.game_id,
                       resamples=config["report"]["resamples"], seed=config["seed"])
     write_report(out, None, test, predictions, scores, config, final=True)
-    calibration = write_calibration(out, test, predictions, config, models=("G-slim",), sample="test")
-    header = ["# November 2026 · Frozen G-slim", "",
+    calibration = write_calibration(out, test, predictions, config, models=("Murphy 1",), sample="test")
+    header = ["# November 2026 · Frozen Murphy 1", "",
               f"Model SHA-256 `{config['frozen']['sha256']}`. The saved seven-input classifier "
               "used pre-move win chance from the unrestricted 5,000-node Stockfish search. "
               "It was trained on all 50,000 October games. No refitting or recalibration occurred.", "",
               f"Evaluated {len(test):,} positions from {test.game_id.nunique():,} games. "
-              f"The 100 original pilot game IDs were excluded. The UTC dates were {', '.join(stats['dates'])}.", "",
+              f"The 100 original pilot game IDs were excluded. UTC dates included {', '.join(stats['dates'])}.", "",
               decision_table(checks), "",
-              "The [precommitted pass marks](../README.md#november-pass-marks) apply to unrounded estimates. "
+              "The [precommitted pass marks](../docs/october-2026.md#november-pass-marks) apply to unrounded estimates. "
               "The 95% intervals use 1,000 draws of whole games. "
               "Calibration error weights absolute mean gaps by bin count over 20 equal-width bins. "
               "The forecast check uses the absolute difference between the actual mistake rate and "
@@ -106,7 +106,8 @@ def report_once(test, p, out, results, config, stats):
         label = "Rating" if row.feature == "rating" else "Seconds left"
         sections.append(f"| {label} | {row.band} | {row.size:,} | {row.mean:.2%} |")
     body = "\n".join([*header, "## Scores", *aggregate.splitlines()[1:], *sections, "", calibration])
-    (out / "summary.md").write_text(body + "\n## Random " + examples)
+    local_body = body.replace("../docs/", "../../../docs/")
+    (out / "summary.md").write_text(local_body + "\n## Random " + examples)
     results.mkdir(exist_ok=True)
     for name in ("rates", "calibration", "range_calibration"):
         target = f"november-{name}.png"
@@ -125,12 +126,7 @@ def run(root, config, data, out, *, offline=False):
     if (results / "november-2026.md").exists() or saved.exists():
         raise ValueError("The holdout has already been scored. Read the saved report.")
     spec = config["frozen"]
-    model = frozen.read_model(root / spec["path"], spec["sha256"])
-    for key in ("nodes", "coverage", "max_moves"):
-        if model["inputs"][key] != config["experiment"][key]:
-            raise ValueError("The configured searches do not match the exported model")
-    if model["inputs"]["maia_sha256"] != config["policy"]["weights_sha256"]:
-        raise ValueError("The configured Maia weights do not match the exported model")
+    model = frozen.load(root, config)
     stats = extract(data, config, offline)
     if not offline:
         chance.prepare(data, config, "test")

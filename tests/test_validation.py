@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from blunder_predictor import __main__ as runner, models
+from murphy import reproduce as runner, models
 
 
 def test_holdout_is_whole_games_and_stable_as_data_grows(config):
@@ -35,7 +35,7 @@ def test_g_validation_uses_only_cached_october_and_reports_each_step(
     tmp_path, monkeypatch, config, through,
 ):
     monkeypatch.setenv("MPLCONFIGDIR", str(runner.ROOT / ".cache" / "matplotlib"))
-    from blunder_predictor import features, report
+    from murphy import features, report
 
     config["full"]["train"] = 40
     config["report"]["resamples"] = 2
@@ -94,7 +94,7 @@ def test_no_final_evaluation_on_retired_pilot():
 
 
 def test_final_dispatch_is_frozen_and_cannot_fit(tmp_path, monkeypatch):
-    from blunder_predictor import final_eval
+    from murphy import final_eval
 
     (tmp_path / "config.toml").write_text("")
     monkeypatch.setattr(runner, "ROOT", tmp_path)

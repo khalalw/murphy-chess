@@ -8,7 +8,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 import pytest
 
-from blunder_predictor import chance, features, policy
+from murphy import chance, features, policy
 
 
 @pytest.fixture

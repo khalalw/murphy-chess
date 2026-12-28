@@ -1,4 +1,4 @@
-"""G-slim's JSON inference path. No fitting or scikit-learn objects are needed."""
+"""Murphy 1 JSON inference. No fitting or scikit-learn objects are needed."""
 
 from hashlib import sha256
 import json
@@ -40,11 +40,23 @@ def read_model(path, expected_hash=None):
     return model
 
 
+def load(root, config):
+    """Verify the saved bytes and pinned search and policy settings before inference."""
+    spec = config["frozen"]
+    model = read_model(root / spec["path"], spec["sha256"])
+    for key in ("nodes", "coverage", "max_moves"):
+        if model["inputs"][key] != config["experiment"][key]:
+            raise ValueError("The configured searches do not match the exported model")
+    if model["inputs"]["maia_sha256"] != config["policy"]["weights_sha256"]:
+        raise ValueError("The configured Maia weights do not match the exported model")
+    return model
+
+
 def predict(model, frame):
     """Use double precision and numeric <= splits, as in scikit-learn and Swift."""
     x = frame[FEATURES].to_numpy(dtype=np.float64)
     if not np.isfinite(x).all():
-        raise ValueError("All seven G-slim inputs must be finite")
+        raise ValueError("All seven Murphy 1 inputs must be finite")
     logits = np.full(len(x), model["base"], dtype=np.float64)
     rows = np.arange(len(x))
     for tree in model["trees"]:
