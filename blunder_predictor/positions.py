@@ -52,7 +52,10 @@ def sample_positions(
     clocks = {chess.WHITE: None, chess.BLACK: None}
     previous = None
     candidates = []
+    # Keep pre-move snapshots even on skipped plies, but serialize only sampled rows.
+    boards = []
     for ply, node in enumerate(game.mainline(), start=1):
+        boards.append(board.copy(stack=False))
         mover = board.turn
         time_left = clocks[mover]
         # The current annotation supplies the target only. Missing annotations
@@ -65,8 +68,7 @@ def sample_positions(
                 legal = board.legal_moves.count()
                 if legal > 1:
                     loss = before - win_chance(current, mover, rules)
-                    # Save the pre-move board. Only encode FEN for sampled rows.
-                    candidates.append((board.copy(stack=False), time_left, clocks[not mover],
+                    candidates.append((boards[-1], time_left, clocks[not mover],
                                        before, legal, loss))
 
         clocks[mover] = node.clock()
@@ -83,9 +85,11 @@ def sample_positions(
             "game_id": game_id,
             "ply": pos.ply() + 1,
             "fen": pos.fen(),
+            "history_fen": boards[max(0, pos.ply() - 7)].fen(),
             "last_8_moves": moves[max(0, pos.ply() - 8):pos.ply()],
             "move_played": moves[pos.ply()],
             "rating": ratings[pos.turn],
+            "opponent_rating": ratings[not pos.turn],
             "time_left": seconds,
             "initial_time": initial_time,
             "opponent_time_left": opponent_seconds,

@@ -45,3 +45,21 @@ boost_iterations = 100
 resamples = 1000
 examples = 10
 calibration_step = 0.05
+time_share_cuts = [0.05, 0.10, 0.25, 0.50, 0.75, 1.0]
+
+[exchange]
+workers = 4
+
+[policy]
+source_url = "https://codeload.github.com/CSSLab/maia3/tar.gz/1e13597c42d4858b7cfd7cfdae01e297263364b2"
+source_sha256 = "774c363dd2f2d10d6996ef5ef0bdba473ae769a79e442132bd82d0e999b7b488"
+weights_url = "https://huggingface.co/UofTCSSLab/Maia3-5M/resolve/b6559de2398d7140b985f28fd2c19fb5e47ddabe/maia3-5m.pt"
+weights_sha256 = "ba14208b2992d85502f5fb501934abf6aaaeb355e9f3fdf90e326911f562524f"
+batch_size = 128
+encode_workers = 3
+chunk_size = 8192
+reference_positions = 200
+benchmark_positions = 1000
+max_probability_error = 0.0001
+max_total_variation = 0.0002
+min_top_agreement = 0.999

@@ -9,10 +9,17 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from .policy import OUTPUTS as POLICY_FEATURES
+
 
 LOGISTIC_FEATURES = ["rating", "time_left", "increment", "move_number"]
 C_PLUS_FEATURES = LOGISTIC_FEATURES + ["win_chance"]
 BOOSTING_FEATURES = C_PLUS_FEATURES + ["legal_moves", "material", "in_check"]
+E_FEATURES = BOOSTING_FEATURES + [
+    "initial_time", "opponent_time_left", "opponent_rating", "opponent_capture_gain", "capture_gain",
+]
+F_FEATURES = E_FEATURES + POLICY_FEATURES
+FEATURES = {"D": BOOSTING_FEATURES, "E": E_FEATURES, "F": F_FEATURES}
 
 
 def band(values, cuts) -> pd.Categorical:
@@ -34,8 +41,8 @@ def _cells(frame, settings):
     ])
 
 
-def predict(train: pd.DataFrame, test: pd.DataFrame, config: dict) -> dict[str, np.ndarray]:
-    """Fit A–D and return probabilities aligned with the original test row order."""
+def predict(train: pd.DataFrame, test: pd.DataFrame, config: dict, *, through="D") -> dict[str, np.ndarray]:
+    """Fit the nested baselines, keeping booster settings identical for C+ through F."""
     settings = config["model"]
     seed = config["seed"]
     y = train["mistake"].to_numpy()
@@ -62,10 +69,15 @@ def predict(train: pd.DataFrame, test: pd.DataFrame, config: dict) -> dict[str, 
         model.fit(train[features], y)
         return model.predict_proba(test[features])[:, 1]
 
-    return {
+    predictions = {
         "A": np.full(len(test), rate),
         "B": cell_rates.to_numpy(),
         "C": logistic.predict_proba(test[LOGISTIC_FEATURES])[:, 1],
         "C+": boosted(C_PLUS_FEATURES),
         "D": boosted(BOOSTING_FEATURES),
     }
+    if through in ("E", "F"):
+        predictions["E"] = boosted(E_FEATURES)
+    if through == "F":
+        predictions["F"] = boosted(F_FEATURES)
+    return predictions

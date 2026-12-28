@@ -62,6 +62,8 @@ def test_previous_clock_same_player_and_no_lookahead(config):
     assert (white["time_left"], white["rating"], white["ply"]) == (117, 1450, 3)
     assert (black["time_left"], black["rating"], black["ply"]) == (164, 1812, 4)
     assert white["initial_time"] == black["initial_time"] == 180
+    assert white["opponent_rating"] == black["rating"] == 1812
+    assert black["opponent_rating"] == white["rating"] == 1450
     assert white["opponent_time_left"] == 164
     assert black["opponent_time_left"] == 80
     assert white["move_number"] == black["move_number"] == 2
@@ -91,6 +93,26 @@ def test_last_eight_plies_include_skipped_moves_and_stop_before_castling(config)
     assert white["move_played"] == "e1g1"
     assert black["last_8_moves"] == white["last_8_moves"][1:] + ["e1g1"]
     assert black["move_played"] == "e8g8"
+
+
+def test_history_fen_and_last_seven_plies_reconstruct_exact_position(config):
+    # Include a skipped opening, a legal en passant square, captures and castling.
+    line = "e4 a6 e5 d5 exd6 cxd6 Nf3 Nf6 Be2 e6 O-O Be7 d4 O-O c4 Nc6".split()
+    moves = " ".join(f"{san} {{ [%eval 0.0] [%clk 0:02:00] }}" for san in line)
+    positions = rows(config, moves, per_game=99)
+    board = chess.Board()
+    fens = [board.fen()]
+    for san in line:
+        board.push_san(san)
+        fens.append(board.fen())
+    assert [row["ply"] for row in positions] == list(range(3, len(line) + 1))
+    for row in positions:
+        index = row["ply"] - 1
+        assert row["history_fen"] == fens[max(0, index - 7)]
+        replay = chess.Board(row["history_fen"])
+        for uci in row["last_8_moves"][-7:]:
+            replay.push_uci(uci)
+        assert replay.fen() == row["fen"] == fens[index]
 
 
 def test_promotion_piece_is_preserved_in_both_move_columns(config):

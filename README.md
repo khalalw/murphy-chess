@@ -4,16 +4,16 @@ How likely is a rated blitz or rapid player to make a mistake on the next move? 
 
 ## October 2026 validation
 
-**Model D led all four metrics** on held-out October games. Adding legal move count, material advantage and check status to C+ raised ROC AUC from 0.6944 to 0.7165. November remains reserved for final evaluation.
+**Model F led on all four metrics.** When F ranked a position in its riskiest 10%, the player made a mistake **47.12%** of the time. In the safest 10%, the rate was **1.39%**. Across all validation positions it was **18.68%**.
 
-The run sampled **487,393 positions from 50,000 games**. A fixed hash of the seed and game ID assigns whole games to training or validation, with no overlap.
+We re-extracted **487,393 positions from 50,000 October games**. The sampled positions, row order, labels and game assignments matched the previous run exactly. Replaying each history reproduced all six fields of the saved FEN in every position. A through D kept the same settings and reproduced all previous scores and intervals. November remains reserved for final evaluation.
 
 | Split | Games | Positions | Mistake rate | Blunder rate |
 |---|---:|---:|---:|---:|
 | Training | 40,111 | 390,958 | 18.57% | 8.73% |
 | Validation | 9,889 | 96,435 | 18.68% | 8.80% |
 
-### Baseline scores
+### Validation scores
 
 | Model | Brier ↓ | Log loss ↓ | ROC AUC ↑ | Average precision ↑ |
 |---|---:|---:|---:|---:|
@@ -21,7 +21,9 @@ The run sampled **487,393 positions from 50,000 games**. A fixed hash of the see
 | B · Smoothed bands | 0.1492 | 0.4727 | 0.5955 | 0.2417 |
 | C · Logistic regression | 0.1492 | 0.4724 | 0.5975 | 0.2435 |
 | C+ · Boosting with win chance | 0.1412 | 0.4439 | 0.6944 | 0.3187 |
-| D · Boosting with board features | **0.1384** | **0.4350** | **0.7165** | **0.3459** |
+| D · C+ with board features | 0.1384 | 0.4350 | 0.7165 | 0.3459 |
+| E · D with clocks, opponent rating and exchanges | 0.1366 | 0.4293 | 0.7297 | 0.3614 |
+| F · E with Maia-3 5M | **0.1320** | **0.4142** | **0.7589** | **0.4009** |
 
 <details>
 <summary>95% intervals for each model</summary>
@@ -33,25 +35,40 @@ The run sampled **487,393 positions from 50,000 games**. A fixed hash of the see
 | C | [0.1473, 0.1510] | [0.4680, 0.4769] | [0.5921, 0.6027] | [0.2372, 0.2497] |
 | C+ | [0.1395, 0.1430] | [0.4394, 0.4483] | [0.6900, 0.6987] | [0.3114, 0.3254] |
 | D | [0.1367, 0.1402] | [0.4307, 0.4395] | [0.7122, 0.7205] | [0.3381, 0.3528] |
+| E | [0.1350, 0.1384] | [0.4251, 0.4339] | [0.7257, 0.7337] | [0.3539, 0.3683] |
+| F | [0.1304, 0.1336] | [0.4099, 0.4184] | [0.7550, 0.7627] | [0.3932, 0.4085] |
 
 </details>
 
-### What do the extra board features add?
+### What did each step add?
 
-C+ and D use identical boosting settings. **All four paired intervals favor D.** This comparison measures the three extra features together.
+E raised ROC AUC by **0.01325** over D. The four Maia features in F added another **0.02913**. Both steps improved every metric, and all eight paired 95% intervals exclude zero. Each comparison measures the added features together.
 
-We resampled whole validation games with replacement 1,000 times, keeping the fitted models fixed. Each draw used the same games for every model. We computed D minus C+ within each draw, then took the 2.5th and 97.5th percentiles for each score and difference.
+| Metric | D − C+ | E − D | F − E |
+|---|---:|---:|---:|
+| Brier ↓ | −0.00279 [−0.00305, −0.00252] | −0.00179 [−0.00202, −0.00155] | −0.00466 [−0.00506, −0.00428] |
+| Log loss ↓ | −0.00892 [−0.00972, −0.00807] | −0.00563 [−0.00630, −0.00497] | −0.01515 [−0.01627, −0.01403] |
+| ROC AUC ↑ | +0.02213 [+0.02000, +0.02418] | +0.01325 [+0.01172, +0.01492] | +0.02913 [+0.02697, +0.03148] |
+| Average precision ↑ | +0.02720 [+0.02327, +0.03119] | +0.01548 [+0.01234, +0.01850] | +0.03958 [+0.03533, +0.04419] |
 
-| Metric | D − C+ | Paired 95% interval | Favors D when |
-|---|---:|---:|---|
-| Brier | −0.00279 | [−0.00305, −0.00252] | Negative |
-| Log loss | −0.00892 | [−0.00972, −0.00807] | Negative |
-| ROC AUC | +0.02213 | [+0.02000, +0.02418] | Positive |
-| Average precision | +0.02720 | [+0.02327, +0.03119] | Positive |
+Each cell gives the change and its 95% interval. Negative changes improve Brier and log loss. Positive changes improve ROC AUC and average precision. We resampled whole validation games with replacement 1,000 times, keeping the models fixed. Each draw used the same games for every model. We subtracted scores within each draw and took the 2.5th and 97.5th percentiles.
+
+### Mistake rates in the safest and riskiest 10%
+
+Each model ranks the same 96,435 positions by predicted risk. Each group contains 9,643 positions, rounding down to the nearest whole position. Ties follow row order.
+
+| Model | Safest 10% | Riskiest 10% |
+|---|---:|---:|
+| D | 2.37% (229 mistakes) | 40.61% (3,916 mistakes) |
+| E | 2.29% (221 mistakes) | 42.36% (4,085 mistakes) |
+| F | 1.39% (134 mistakes) | 47.12% (4,544 mistakes) |
 
 ### Calibration near 30%
 
-Across 10,346 positions where D predicted a mistake probability from 27.5% to below 32.5%, its mean forecast was 29.9% and the observed rate was 29.8%. Model A always predicted 18.57%, outside this range.
+For forecasts from 27.5% to below 32.5%, F predicted 29.9% on average and players made mistakes 30.7% of the time. A always predicted 18.57%, outside this range.
+
+<details>
+<summary>Calibration by model</summary>
 
 | Model | Positions | Mean forecast | Observed rate |
 |---|---:|---:|---:|
@@ -59,6 +76,24 @@ Across 10,346 positions where D predicted a mistake probability from 27.5% to be
 | C | 4,844 | 29.3% | 29.4% |
 | C+ | 12,049 | 29.8% | 29.4% |
 | D | 10,346 | 29.9% | 29.8% |
+| E | 9,594 | 29.9% | 30.8% |
+| F | 7,616 | 29.9% | 30.7% |
+
+</details>
+
+### Mistake rates by share of starting time left
+
+The share is the mover’s previous clock reading divided by the initial seconds. Increments can push it above 100%. These unadjusted rates do not fall steadily as the share increases. Each band includes its lower bound and excludes its upper bound.
+
+| Time left | Positions | Mistakes | Observed rate |
+|---|---:|---:|---:|
+| Below 5% | 940 | 197 | 20.96% |
+| [5%, 10%) | 1,257 | 259 | 20.60% |
+| [10%, 25%) | 3,225 | 640 | 19.84% |
+| [25%, 50%) | 8,657 | 1,720 | 19.87% |
+| [50%, 75%) | 17,015 | 3,615 | 21.25% |
+| [75%, 100%) | 57,913 | 10,616 | 18.33% |
+| ≥100% | 7,428 | 967 | 13.02% |
 
 ### Mistake rates by rating and time left
 
@@ -139,40 +174,50 @@ C+ and D share the same gradient boosting settings. We subtracted C+ from D with
 
 ## Reproduce the October results
 
-Use Python 3.12 and [uv](https://docs.astral.sh/uv/) from the project root. The run used Python 3.12.16, [pinned packages](requirements.txt) and [seed 42](config.toml).
+From the project root, use Python 3.12 and [uv](https://docs.astral.sh/uv/). This run used Python 3.12.16, [pinned packages](requirements.txt) and [seed 42](config.toml).
 
 ```sh
 uv venv --python 3.12
 uv pip sync requirements.txt
 source .venv/bin/activate
-python -m pytest -q
+OMP_NUM_THREADS=1 python -m pytest -q -k 'not final'
+
+# Stream October, run A through D, then add E on the same rows.
 python -m blunder_predictor full
+python -m blunder_predictor full --reuse --through E
+
+# Check Maia against the official engine and time 1,000 positions first.
+python -m blunder_predictor.policy benchmark
+python -m blunder_predictor.policy compute
+python -m blunder_predictor full --reuse --through F
 ```
 
-The run scanned 672,845 games, read 207.63 MiB of compressed data and took 3 minutes 35 seconds. Open `reports/full/validation/summary.md` for calibration, mistake rates by rating and time left, and ten linked examples. Use `python -m blunder_predictor full --reuse` for an offline rerun, or replace `full` with `pilot` for 400 games. Git ignores `data/` and `reports/`.
+The last command reproduces all seven models offline once the features are cached. Open `reports/full/validation/summary.md` for plots, tables and ten linked examples. The CSVs in the same directory include `metrics.csv`, `risk.csv` and `time_share.csv`. Git ignores `reports/`, `data/` and `.cache/`.
 
-## November evaluation
+### Models and inputs
 
-Use the October validation set to choose features. Once those decisions are fixed, the separate final evaluation refits on all 50,000 October games and scores 10,000 November games. It verifies and excludes the 100 November games seen in the original pilot.
+- **A** predicts the training mistake rate. **B** smooths each rating and time band toward A using `(mistakes + 20 × A) / (positions + 20)`. Unseen pairs get A.
+- **C** fits logistic regression on mover rating, seconds left, increment and move number. **C+** uses gradient boosting on those four inputs plus pre-move win chance. **D** adds legal move count, material advantage and check status.
+- **E** adds starting seconds, the opponent’s previous clock and rating, and two [static exchange evaluations](blunder_predictor/exchange.py). These measure the best net capture gain available now to the mover and after a hypothetical pass to the opponent. Either side may stop recapturing on the same square. The search accounts for pins, x-rays, en passant and capture promotions. It values pawns, knights, bishops, rooks and queens at 1, 3, 3, 5 and 9. A pass clears en passant rights and excludes king targets even when the mover is in check.
+- **F** adds four summaries of Maia’s distribution over legal moves only. They are the highest probability, the gap to the runner-up, entropy in nats and the number of moves with probability at least 5%. C+ through F share [identical boosting settings](blunder_predictor/models.py) with 100 iterations and early stopping disabled.
 
-## Saved move columns
+### Maia verification and timing
 
-Each position in the Parquet files includes two extra fields in UCI coordinate notation. Neither reaches the models.
+The [adapter](blunder_predictor/policy.py) downloads the pinned [official Maia-3 source](https://github.com/CSSLab/maia3/tree/1e13597c42d4858b7cfd7cfdae01e297263364b2) (AGPL-3.0) and [5M checkpoint](https://huggingface.co/UofTCSSLab/Maia3-5M/tree/b6559de2398d7140b985f28fd2c19fb5e47ddabe) at runtime. It verifies both SHA-256 hashes from [config.toml](config.toml) before loading them, including cached copies. Upstream code and weights stay out of Git. We only ran inference.
 
-| Column | Contents |
-|---|---|
-| `last_8_moves` | The eight preceding plies, oldest first, including moves skipped during sampling. The list ends with the opponent's move. |
-| `move_played` | The actual next move from this position, such as `e2e4`. This is an outcome and must never be an input feature. |
+The adapter follows Blunderstudy’s `Scripts/validation/maia_coreml/convert.py` input format. It supplies the actual mover and opponent ratings and eight boards, oldest first. Each board uses the side to move’s perspective, flipping ranks for Black. Twelve piece planes per board and a zero ponder flag give 97 values per square. Only legal moves enter the softmax.
 
-## How it works
+On 200 seeded October positions, the Apple GPU and the official CPU engine agreed on every legal move set and **200/200 top moves**. The largest absolute probability difference was **3.6443 × 10⁻⁶**, below the 0.0001 tolerance. After warm-up, 1,000 positions took **0.59 s**, projecting **4 min 47 s** for all 487,393. The full pass took **3 min 57 s**. The cache stores the four summaries in resumable chunks keyed by ordered pre-move inputs, policy settings and adapter code.
 
-- **A** predicts the overall training mistake rate. **B** smooths each rating and time band toward A using `(mistakes + 20 × A) / (positions + 20)`. An unseen pair gets A.
-- **C** uses mover rating, seconds left, increment and full move number. **C+** uses those inputs plus pre-move win chance. **D** adds legal move count, material advantage in pawns and check status. See [models.py](blunder_predictor/models.py).
-- The [reader](blunder_predictor/source.py) streams bounded ranges from the [Lichess standard rated archives](https://database.lichess.org/standard/) under [CC0](https://database.lichess.org/). It decompresses in memory, checks for `%eval` and `%clk` before parsing, skips BOT players and keeps [blitz and rapid](https://lichess.org/faq#time-controls). It stops when enough games yield usable positions. Local files omit usernames and raw games. Public game links can identify players.
-- The [extractor](blunder_predictor/positions.py) skips the first ten plies and requires multiple legal moves, a pre-move win chance of 10–90%, adjacent evaluations and the mover's previous clock. It samples up to ten positions uniformly per game without rebalancing.
-- Both evaluations use the mover's perspective. Win chance is `100 / (1 + exp(-0.00368208 × cp))` with centipawns clamped to ±1,000. Mate maps to 0 or 100. Only the label uses the post-move evaluation.
-- The mover's time comes from their previous move. We also save `initial_time` (base seconds before increments) and `opponent_time_left` (seconds after the opponent's preceding move). Missing opponent clocks stay null. Neither extra column enters any model.
+### Data and leakage checks
+
+- The [reader](blunder_predictor/source.py) streams and decompresses bounded ranges of the [Lichess standard rated archives](https://database.lichess.org/standard/) under [CC0](https://database.lichess.org/). It checks for `%eval` and `%clk` before parsing, skips BOT players and keeps [blitz and rapid](https://lichess.org/faq#time-controls). This extraction scanned 672,845 games and read 207.63 MiB in 3 min 5 s. We omit usernames and raw games. Public game links can identify players.
+- The [extractor](blunder_predictor/positions.py) skips the first ten plies and requires multiple legal moves, pre-move win chance of 10–90%, adjacent evaluations and the mover’s previous clock. It samples up to ten positions uniformly per game without rebalancing. A fixed hash of the seed and game ID assigns whole games to training or validation.
+- Win chance is `100 / (1 + exp(-0.00368208 × cp))` with centipawns clamped to ±1,000 from the mover’s perspective. Mate maps to 0 or 100. Only the label uses the post-move evaluation. Each player’s time comes from their own previous move. Missing opponent clocks stay null.
+- `history_fen` is the full position seven plies earlier, or the starting position for shorter histories. Replaying the last seven UCI moves from `last_8_moves` must reproduce `fen`. Short histories repeat the earliest board on the left. `move_played` stays in the raw Parquet for auditing. It never enters feature generation, Maia, model fitting, scoring or reports.
 
 ## Limits
 
-Analyzed games are not a random sample. Streaming from the beginning covers only the first days of the month. All 50,000 games in this run were played on October 1, 2026 (UTC). The position cap reduces the weight of long games. The intervals measure sampling variability across validation games for these fitted models.
+Analyzed games are not a random sample. Streaming from the beginning covers only the first days of the month. All 50,000 games here were played on October 1, 2026 (UTC). The position cap reduces the weight of long games. The intervals measure variation across validation games for fixed fitted models. Repeated feature selection on this split can make the scores optimistic.
+
+E and F are available only for October validation. The separate November evaluation remains reserved for after feature selection and excludes the 100 games seen in the original November pilot.

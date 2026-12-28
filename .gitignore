@@ -10,3 +10,5 @@ reports/
 *.parquet
 *.pgn
 *.zst
+*.pt
+*.pth

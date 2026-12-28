@@ -1,5 +1,7 @@
 """October validation or November final results, with pre-move audit links."""
 
+from itertools import pairwise
+
 import matplotlib
 import numpy as np
 import pandas as pd
@@ -16,6 +18,8 @@ NAMES = {
     "C": "Logistic regression",
     "C+": "Boosting with win chance",
     "D": "Boosting with board features",
+    "E": "D with clocks, ratings and SEE",
+    "F": "E with Maia-3 5M",
 }
 INK, BLUE, TEAL = "#172e43", "#285cbc", "#007567"
 
@@ -32,6 +36,33 @@ def reliability(y, predictions, step):
     return pd.concat(tables, ignore_index=True)
 
 
+def risk_rates(y, predictions):
+    """Equal-sized, disjoint tails of each model's held-out forecasts."""
+    y = np.asarray(y)
+    n = len(y) // 10
+    rows = []
+    for model in ("D", "E", "F"):
+        if model not in predictions or not n:
+            continue
+        order = np.argsort(predictions[model], kind="stable")
+        for name, idx in [("safest", order[:n]), ("riskiest", order[-n:])]:
+            mistakes = int(y[idx].sum())
+            rows.append((model, name, n, mistakes, mistakes / n))
+    return pd.DataFrame(rows, columns=["model", "group", "n", "mistakes", "rate"])
+
+
+def time_share_rates(test, cuts):
+    """Increments may push the clock above 100%. Zero base time has no ratio."""
+    base = test.initial_time.where(test.initial_time > 0)
+    share = test.time_left / base
+    labels = [f"<{cuts[0]:.0%}", *(f"[{a:.0%}, {b:.0%})" for a, b in pairwise(cuts)),
+              f"≥{cuts[-1]:.0%}"]
+    bands = pd.cut(share, [-np.inf, *cuts, np.inf], labels=labels, right=False)
+    bands = bands.cat.add_categories("Undefined").fillna("Undefined")
+    rates = test.groupby(bands, observed=True).mistake.agg(n="size", mistakes="sum", rate="mean")
+    return rates.rename_axis("band").reset_index()
+
+
 def style(ax):
     ax.spines[:].set_visible(False)
     ax.tick_params(length=0, colors=INK, pad=6)
@@ -40,29 +71,34 @@ def style(ax):
 
 
 def plot_calibration(table, out, caption):
-    fig, axes = plt.subplots(2, 3, figsize=(13, 8), layout="constrained", sharex=True, sharey=True)
+    models = table.model.unique()
+    columns = (len(models) + 2) // 2
+    fig, axes = plt.subplots(2, columns, figsize=(4.4 * columns, 8), layout="constrained",
+                             sharex=True, sharey=True, squeeze=False)
     fig.suptitle(f"Forecasts and observed mistakes   ·   {caption}", color=INK, weight="bold")
     upper = min(1, max(0.4, np.ceil(table[["predicted", "observed"]].max().max() * 5) / 5))
-    for ax, (model, name) in zip(axes.flat, NAMES.items()):
+    for ax, model in zip(axes.flat, models):
         bins = table[table.model == model]
         style(ax)
-        ax.set_title(f"{model}    {name}", loc="left", color=INK, weight="bold")
+        ax.set_title(f"{model}    {NAMES[model]}", loc="left", color=INK, weight="bold")
         ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
         ax.set(xlim=(-0.02, upper + 0.02), ylim=(-0.02, upper + 0.02))
         ax.grid(color="#e6ecf4")
         ax.plot([0, upper], [0, upper], "--", color="#8f9ead", lw=1.2)
         ax.scatter(bins.predicted, bins.observed, s=17 + 4 * np.sqrt(bins.n),
                    color=BLUE, alpha=0.8, edgecolors="white", linewidths=0.7, zorder=3)
-    detail = axes[-1, -1]
-    detail.set_axis_off()
+    for ax in axes.flat[len(models):]:
+        ax.set_axis_off()
+    detail = axes.flat[len(models)]
     detail.set_title("Forecasts near 30%", loc="left", color=INK, weight="bold")
     close = table[np.isclose(table.center, 0.30)]
     entries = [("Model", "Predicted", "Observed", "Count")]
     entries.extend((r.model, f"{r.predicted:.1%}", f"{r.observed:.1%}", f"{r.n:,}")
                    for r in close.itertuples())
+    spacing = 0.88 / len(entries)
     for i, row in enumerate(entries):
         for j, cell in enumerate(row):
-            detail.text([0, 0.45, 0.76, 0.99][j], 0.86 - i * 0.14, cell,
+            detail.text([0, 0.45, 0.76, 0.99][j], 0.9 - i * spacing, cell,
                         transform=detail.transAxes, ha="right" if j else "left",
                         color=TEAL if i and j == 2 else INK, weight="bold" if not i else "normal")
     fig.supxlabel("Mean predicted probability   ·   Larger dots represent more positions", fontsize=11)
@@ -71,22 +107,21 @@ def plot_calibration(table, out, caption):
     plt.close(fig)
 
 
-def plot_rates(test, config, out, caption):
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), layout="constrained", sharex=True)
+def plot_rates(test, config, shares, out, caption):
+    fig, axes = plt.subplots(1, 3, figsize=(16, 4.6), layout="constrained", sharex=True)
     fig.suptitle(f"Observed mistake rates   ·   {caption}", color=INK, weight="bold")
     groups = []
-    for ax, feature, cuts, label in [
-        (axes[0], "rating", "rating_cuts", "Mover rating"),
-        (axes[1], "time_left", "time_cuts", "Seconds remaining"),
-    ]:
+    for feature, cuts in [("rating", "rating_cuts"), ("time_left", "time_cuts")]:
         bands = band(test[feature], config["model"][cuts])
         rates = test.groupby(bands, observed=True).mistake.agg(["mean", "size"])
         groups.append(rates.rename_axis("band").reset_index().assign(feature=feature))
+    panels = [*groups, shares.rename(columns={"rate": "mean", "n": "size"})]
+    for ax, rates, label in zip(axes, panels, ["Mover rating", "Seconds remaining", "Share of initial time left"]):
         style(ax)
         ax.set_title(label, color=INK, loc="left", weight="bold")
         ax.grid(axis="x", color="#e6ecf4")
-        bars = ax.barh(rates.index.astype(str), rates["mean"], height=0.55, color=TEAL)
-        ax.bar_label(bars, labels=[f"{p:.1%}  ({n:,})" for p, n in rates.itertuples(index=False)],
+        bars = ax.barh(rates.band.astype(str), rates["mean"], height=0.55, color=TEAL)
+        ax.bar_label(bars, labels=[f"{p:.1%}  ({n:,})" for p, n in zip(rates["mean"], rates["size"])],
                      padding=5, color=INK, fontsize=9)
         ax.invert_yaxis()
         ax.margins(x=0.5)
@@ -101,10 +136,14 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
     evaluation = "November final test" if final else "October validation"
     caption = f"{evaluation}, {test.game_id.nunique():,} games"
     metrics.to_csv(out / "metrics.csv", index=False)
+    risks = risk_rates(test.mistake, predictions)
+    risks.to_csv(out / "risk.csv", index=False)
+    shares = time_share_rates(test, report["time_share_cuts"])
+    shares.to_csv(out / "time_share.csv", index=False)
     bins = reliability(test.mistake, predictions, report["calibration_step"])
     bins.to_csv(out / "calibration.csv", index=False)
     plot_calibration(bins, out, caption)
-    plot_rates(test, config, out, caption)
+    plot_rates(test, config, shares, out, caption)
 
     lines = [f"# {caption}", ""]
     for month, frame in [("October training", train), (evaluation, test)]:
@@ -113,24 +152,45 @@ def write_report(out, train, test, predictions, metrics, config, *, final):
     lines += ["", f"95% intervals use {report['resamples']:,} whole-game bootstrap draws.", "",
               "| Model | Brier | Log loss | ROC AUC | Average precision |",
               "|---|---|---|---|---|"]
-    for key, name in [*NAMES.items(), ("D - C+", "Paired difference")]:
+    for key in metrics.model.unique():
+        name = NAMES.get(key, "Paired difference")
         fmt = ".4f" if key in NAMES else "+.5f"
         cells = [f"{r.estimate:{fmt}} [{r.lower:{fmt}}, {r.upper:{fmt}}]"
                  for r in metrics[metrics.model == key].itertuples()]
         lines.append(f"| {key} · {name} | " + " | ".join(cells) + " |")
-    lines += ["", "D minus C+ is computed within each draw. Negative differences favor D for "
-              "Brier and log loss. Positive differences favor D for ROC AUC and average precision.",
+    lines += ["", "Paired differences subtract the second model from the first within each draw. "
+              "Negative differences favor the first model for Brier and log loss. "
+              "Positive differences favor it for ROC AUC and average precision.",
               "", "![Calibration](calibration.png)", ""]
     for row in bins[np.isclose(bins.center, 0.30)].itertuples():
         lines.append(f"- For the {row.n:,} forecasts near 30% from model {row.model}, "
                      f"the mean prediction was {row.predicted:.1%} and the observed rate was {row.observed:.1%}.")
-    lines += ["", "![Rates by rating and time left](rates.png)", "", f"## Random {evaluation} positions", "",
+    if not risks.empty:
+        lines += ["", "## Mistake rates at the extremes", "",
+                  "Within each model, the safest and riskiest 10% each contain one tenth of "
+                  "the held-out positions rounded down. Ties follow the original row order.", "",
+                  "| Model | Group | Positions | Mistakes | Observed rate |",
+                  "|---|---|---:|---:|---:|"]
+        for r in risks.itertuples():
+            lines.append(f"| {r.model} | {r.group} | {r.n:,} | {r.mistakes:,} | {r.rate:.2%} |")
+    lines += ["", "## Mistake rates by share of initial time left", "",
+              "Divide the mover's previous clock reading by the starting time. "
+              "Increments can raise this above 100%. A zero starting time gives an undefined share. "
+              "Intervals include the lower bound and exclude the upper bound.", "",
+              "| Share | Positions | Mistakes | Observed rate |", "|---|---:|---:|---:|"]
+    for r in shares.itertuples():
+        lines.append(f"| {r.band} | {r.n:,} | {r.mistakes:,} | {r.rate:.2%} |")
+    lines += ["", "![Rates by rating, time left and share of initial time](rates.png)",
+              "", f"## Random {evaluation} positions", "",
               "Each link opens just before the move. Loss is in percentage points. "
               "Every blunder also counts as a mistake.", "",
-              "All clocks are in seconds. The initial and opponent clocks are saved for review only.", "",
+              "All clocks are in seconds.", "",
               "| Position | Rating | Initial | Mover | Opponent | Win chance | Loss | Label |",
               "|---|---:|---:|---:|---:|---:|---:|---|"]
-    sample = test.sample(n=report["examples"], random_state=config["seed"])
+    audit = ["game_id", "ply", "fen", "history_fen", "last_8_moves", "rating", "opponent_rating",
+             "time_left", "initial_time", "opponent_time_left", "increment", "move_number",
+             "win_chance", "legal_moves", "material", "in_check", "loss", "mistake", "blunder"]
+    sample = test[test.columns.intersection(audit)].sample(n=report["examples"], random_state=config["seed"])
     # Arrow reads lists back as arrays. Use identical UCI text on fresh and cached runs.
     sample.assign(last_8_moves=sample.last_8_moves.map(" ".join)).to_csv(out / "examples.csv", index=False)
     for r in sample.itertuples():

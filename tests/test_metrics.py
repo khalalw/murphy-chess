@@ -78,6 +78,25 @@ def test_identical_models_have_zero_difference_and_zero_width_intervals():
     np.testing.assert_array_equal(delta[["estimate", "lower", "upper"]], np.zeros((4, 3)))
 
 
+def test_multiple_pairs_match_individual_paired_draws_without_changing_model_scores():
+    ids = ["g1", "g2", "g1", "g2", "g2", "g3", "g3"]
+    y = [0, 1, 1, 0, 0, 1, 0]
+    p = dict(zip(["C+", "D", "E", "F"], np.random.default_rng(9).random((4, len(y)))))
+    settings = dict(seed=13, resamples=100)
+    pairs = [("D", "C+"), ("E", "D"), ("F", "E")]
+    result = evaluate(y, p, ids, differences=pairs, **settings)
+    names = [f"{a} - {b}" for a, b in pairs]
+    assert list(result.model.unique()) == [*p, *names]
+    assert result.iloc[:16].equals(evaluate(y, p, ids, **settings))
+    for pair, name in zip(pairs, names):
+        standalone = evaluate(y, {k: p[k] for k in pair}, ids, difference=pair, **settings)
+        actual = result[result.model == name].reset_index(drop=True)
+        expected = standalone[standalone.model == name].reset_index(drop=True)
+        assert actual.equals(expected)
+    with pytest.raises(ValueError, match="Both models"):
+        evaluate(y, p, ids, differences=[("D", "missing")], **settings)
+
+
 def test_one_class_draws_still_contribute_to_loss_intervals():
     result = evaluate([0, 1], {"D": [0.1, 0.6]}, ["a", "b"], resamples=100, seed=7)
     metrics = result.set_index("metric")

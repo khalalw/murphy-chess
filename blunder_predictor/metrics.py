@@ -1,6 +1,6 @@
 """Position-level test scores with uncertainty estimated by resampling games."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -54,14 +54,15 @@ def evaluate(
     resamples: int,
     seed: int,
     difference: tuple[str, str] | None = None,
+    differences: Sequence[tuple[str, str]] = (),
 ) -> pd.DataFrame:
     """Score fixed predictions and return 95% percentile intervals.
 
     Each draw samples the original number of games with replacement. Each row
     receives its game's multiplicity, shared across models. ROC AUC requires
     both classes and AP requires positives. Undefined draws are omitted only
-    for the affected metric. If difference=(a, b), also report a minus b
-    using paired score differences within each draw.
+    for the affected metric. Each requested (a, b) reports a minus b,
+    subtracting paired scores within each draw before taking quantiles.
     """
     y = np.asarray(y)
     ids = np.asarray(game_ids)
@@ -71,7 +72,8 @@ def evaluate(
         raise ValueError("Expected one game ID per position")
     if resamples < 1 or not predictions:
         raise ValueError("At least one resample and one model are required")
-    if difference is not None and any(name not in predictions for name in difference):
+    pairs = ([difference] if difference is not None else []) + list(differences)
+    if any(a not in predictions or b not in predictions for a, b in pairs):
         raise ValueError("Both models in the difference must have predictions")
 
     games, row_game = np.unique(ids, return_inverse=True)
@@ -88,8 +90,7 @@ def evaluate(
         for name, scorer in scorers.items():
             scores[name][i] = scorer.score(weights)
 
-    if difference is not None:
-        a, b = difference
+    for a, b in pairs:
         scores[f"{a} - {b}"] = scores[a] - scores[b]
 
     rows = []

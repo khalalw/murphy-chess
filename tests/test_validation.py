@@ -52,7 +52,8 @@ def test_only_final_opens_november_and_refits_on_all_october(tmp_path, monkeypat
         n = settings[mode][split]
         rows = [
             dict(game_id=f"{split}{i}", initial_time=300, opponent_time_left=42,
-                 move_played="e2e4", last_8_moves=["g1f3"] * 8, mistake=y,
+                 move_played="e2e4", last_8_moves=["g1f3"] * 8, mistake=y, history_fen="root",
+                 opponent_rating=1500,
                  **{name: 1 for name in models.BOOSTING_FEATURES})
             for i in range(n) for y in (0, 1)
         ]
@@ -62,7 +63,7 @@ def test_only_final_opens_november_and_refits_on_all_october(tmp_path, monkeypat
         events.append("pilot exclusions")
         return {"retired"}
 
-    def check_inputs(train, test, settings):
+    def check_inputs(train, test, settings, *, through):
         for frame in [train, test]:
             assert "move_played" not in frame and "last_8_moves" not in frame
         assert "mistake" in train and "mistake" not in test

@@ -138,3 +138,28 @@ def test_move_columns_cannot_predict_the_label_even_if_perfectly_correlated(colu
     for name in ["A", "B", "C", "C+", "D"]:
         np.testing.assert_allclose(original[name], [0.5, 0.5])
         np.testing.assert_array_equal(original[name], reversed_moves[name])
+
+
+def test_extended_models_add_only_requested_features_and_keep_baselines_fixed():
+    train = positions([1500] * 80, 120)
+    train["mistake"] = [0, 1] * 40
+    baseline = predict(train, train.iloc[:2], CONFIG)
+    expected = ["initial_time", "opponent_time_left", "opponent_rating", "opponent_capture_gain", "capture_gain"]
+    assert models.E_FEATURES == models.BOOSTING_FEATURES + expected
+    assert models.F_FEATURES == models.E_FEATURES + ["top_probability", "top_gap", "entropy", "moves_at_5pct"]
+    train[expected] = 1
+    train[models.POLICY_FEATURES] = 0.2
+    train["move_played"] = ["e2e4", "g1f3"] * 40
+    first = predict(train, train.iloc[:2], CONFIG, through="F")
+    assert list(first) == [*baseline, "E", "F"]
+    for name in first:
+        np.testing.assert_allclose(first[name], [0.5, 0.5])
+    train["entropy"] = [1.0, 2.0] * 40
+    second = predict(train, train.iloc[:2], CONFIG, through="F")
+    assert second["F"][1] > 0.5 > second["F"][0]
+    np.testing.assert_array_equal(second["E"], first["E"])
+    train["capture_gain"] = [1, 2] * 40
+    third = predict(train, train.iloc[:2], CONFIG, through="E")
+    assert third["E"][1] > 0.5 > third["E"][0]
+    for name in baseline:
+        np.testing.assert_array_equal(baseline[name], third[name])
